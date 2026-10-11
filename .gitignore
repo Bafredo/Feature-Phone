@@ -1,0 +1,15 @@
+# Build directories & binaries
+bin/
+obj/
+*.o
+*.d
+*.a
+*.so
+
+# Simulator artifacts
+*.ppm
+launcher_sim
+
+# ESP32 test rig build
+keypad/test/.pio/
+keypad/test/.vscode/

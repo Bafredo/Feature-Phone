@@ -20,7 +20,7 @@ public:
     virtual InterruptType getType() const = 0;
     virtual void onShow(lv_obj_t* parent) = 0;
     virtual void onDismiss() = 0;
-    virtual bool onKeyEvent(KeyCode key, bool isPressed) = 0;
+    virtual bool onKeyEvent(PhoneKey key, bool isPressed) = 0;
 };
 
 class InterruptManager {
@@ -33,7 +33,7 @@ public:
     bool hasActiveInterrupt() const;
 
     // Direct event dispatch to top interrupt if present
-    bool dispatchKeyEvent(KeyCode key, bool isPressed);
+    bool dispatchKeyEvent(PhoneKey key, bool isPressed);
 
     // Common telephony interrupt triggers
     void showIncomingCall(const std::string& callerNumber, const std::string& callerName = "");

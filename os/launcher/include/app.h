@@ -2,11 +2,9 @@
 #include <string>
 #include <cstdint>
 
-// Forward declaration of LVGL object
-struct _lv_obj_t;
-typedef struct _lv_obj_t lv_obj_t;
+class Graphics;
 
-enum class KeyCode {
+enum class PhoneKey {
     NAV_UP,
     NAV_DOWN,
     NAV_LEFT,
@@ -28,14 +26,16 @@ public:
 
     virtual const char* getId() const = 0;
     virtual const char* getTitle() const = 0;
-    virtual const char* getIcon() const = 0;
 
     // Lifecycle
-    virtual void onLaunch(lv_obj_t* container) = 0;
+    virtual void onLaunch() = 0;
     virtual void onClose() = 0;
 
+    // Per-frame render (draws the screen area between status bar and softkey bar)
+    virtual void render(Graphics& gfx) = 0;
+
     // Input event routing (returns true if event was consumed)
-    virtual bool onKeyEvent(KeyCode key, bool isPressed) = 0;
+    virtual bool onKeyEvent(PhoneKey key, bool isPressed) = 0;
 
     // Softkey label overrides while this app is in foreground
     virtual const char* getLeftSoftkeyLabel() const { return "Select"; }

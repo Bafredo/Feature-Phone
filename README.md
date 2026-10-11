@@ -176,20 +176,21 @@ FeaturePhone/
 - [ ] Wire SIM800C module and test serial AT communication on Pi UART.
 
 ### Phase 2: C++ Launcher & Desktop Simulation
-- [ ] Scaffold modular C++ LVGL launcher with Pure Black theme.
-- [ ] Implement D-Pad navigation, 3×3 grid focus manager, and softkey bar.
-- [ ] Add PC Desktop Simulator target (build and test UI with keyboard on Linux PC).
-- [ ] Implement Telephony Interrupt & Overlay Manager (Incoming Call, USSD, Flash SMS).
-- [ ] Implement Notification & App Tile Badge System (Unread SMS, Missed Calls, Email).
-- [ ] Implement core applications:
-  - `Calls` (Dialer + In-Call UI)
-  - `SMS` (Message Inbox + T9 Composer)
-  - `STK` (SIM Application Toolkit / Carrier Services / M-Pesa)
-  - `Contacts` (Phonebook storage)
-  - `Settings` / `WiFi` (AP/STA configuration)
-  - `Email` (Minimal text mail reader)
-  - `Internet` (Minimal article/reader engine)
-  - `Calculator` & `Clock`
+- [x] Scaffold modular C++ launcher with Pure Black theme and bitmap icons.
+- [x] Implement D-Pad navigation, 3×3 grid focus manager, multi-page horizontal scrolling, and softkey bar.
+- [x] Add PC Desktop Simulator target (build and test UI with keyboard on Linux PC).
+- [x] Implement Notification & App Tile Badge System (Unread SMS badge).
+- [x] Implement core applications:
+  - [x] `Calls` (Dialer + In-Call UI with timer)
+  - [x] `SMS` (Message Inbox + T9 Multi-Tap Composer)
+  - [x] `Contacts` (Phonebook storage with one-touch dialing)
+  - [x] `Calculator` (Arithmetic math engine)
+  - [x] `Clock` (Digital clock + Stopwatch tabs)
+  - [x] `Alarms` (Configurable alarms with D-Pad minute adjustment)
+  - [x] `Settings` (Display, audio, connectivity toggles & sliders)
+  - [ ] `STK` (SIM Application Toolkit / Carrier Services / M-Pesa)
+  - [ ] `Email` (Minimal text mail reader)
+  - [ ] `Internet` (Minimal article/reader engine)
 
 ### Phase 3: Telephony & Networking Services
 - [ ] Implement `telephonyd` C++ daemon for SIM800C UART communication.

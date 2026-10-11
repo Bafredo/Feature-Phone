@@ -3,13 +3,16 @@
 #include <vector>
 #include <memory>
 #include <stack>
+#include <string>
+
+class Graphics;
 
 class AppManager {
 public:
     static AppManager& getInstance();
 
     void registerApp(std::shared_ptr<App> app);
-    const std::vector<std::shared_ptr<App>>& getRegisteredApps() const;
+    std::shared_ptr<App> getApp(const std::string& appId) const;
 
     bool launchApp(const std::string& appId);
     bool closeCurrentApp();
@@ -18,7 +21,8 @@ public:
     App* getForegroundApp() const;
     bool isHomeActive() const;
 
-    bool dispatchKeyEvent(KeyCode key, bool isPressed);
+    bool dispatchKeyEvent(PhoneKey key, bool isPressed);
+    void render(Graphics& gfx);
 
 private:
     AppManager() = default;

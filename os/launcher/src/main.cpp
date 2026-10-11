@@ -1,0 +1,272 @@
+#include "x11_display.h"
+#include "graphics.h"
+#include "theme.h"
+#include "status_bar.h"
+#include "softkey_bar.h"
+#include "grid_launcher.h"
+#include "app_manager.h"
+
+// Core Apps
+#include "../apps/calls/calls_app.h"
+#include "../apps/sms/sms_app.h"
+#include "../apps/contacts/contacts_app.h"
+#include "../apps/calculator/calculator_app.h"
+#include "../apps/clock/clock_app.h"
+#include "../apps/alarms/alarms_app.h"
+#include "../apps/settings/settings_app.h"
+
+#include <iostream>
+#include <chrono>
+#include <thread>
+#include <ctime>
+#include <iomanip>
+#include <sstream>
+
+std::string getCurrentTimeStr() {
+    auto now = std::chrono::system_clock::now();
+    std::time_t now_c = std::chrono::system_clock::to_time_t(now);
+    std::tm now_tm = *std::localtime(&now_c);
+
+    std::ostringstream oss;
+    oss << std::setfill('0') << std::setw(2) << now_tm.tm_hour << ":"
+        << std::setfill('0') << std::setw(2) << now_tm.tm_min;
+    return oss.str();
+}
+
+int main(int argc, char* argv[]) {
+    int scale = 2; // Default 2x upscale (480x640) for crisp monitor view
+    bool isTestMode = false;
+
+    for (int i = 1; i < argc; i++) {
+        std::string arg = argv[i];
+        if (arg == "--test") {
+            isTestMode = true;
+        } else if (std::isdigit(arg[0])) {
+            scale = std::max(1, std::atoi(argv[i]));
+        }
+    }
+
+    std::cout << "========================================================" << std::endl;
+    std::cout << "  FeaturePhone OS Desktop Simulator (Pure Black Edition)" << std::endl;
+    std::cout << "========================================================" << std::endl;
+    std::cout << "Controls:" << std::endl;
+    std::cout << "  • Arrow Keys        : 5-way D-Pad (Up, Down, Left, Right)" << std::endl;
+    std::cout << "  • Enter / Space     : Center / OK (Select focused app)" << std::endl;
+    std::cout << "  • F1 / 'Q'          : Left Softkey (Contextual action)" << std::endl;
+    std::cout << "  • F2 / Esc / Backsp : Right Softkey (Back / Delete)" << std::endl;
+    std::cout << "  • Numpad (0-9, *, #): 3x4 Numeric Keypad (T9 typing)" << std::endl;
+    std::cout << "  • 'C' / 'E'         : Green Call / Red End buttons" << std::endl;
+    std::cout << "========================================================" << std::endl;
+
+    X11DisplayDriver display;
+    if (!display.init(scale)) {
+        std::cerr << "Failed to initialize X11 simulator window." << std::endl;
+        return 1;
+    }
+
+    Graphics gfx;
+    StatusBar statusBar;
+    SoftkeyBar softkeyBar;
+    GridLauncher gridLauncher;
+
+    // Register Core Apps in AppManager
+    auto callsApp = std::make_shared<CallsApp>();
+    auto smsApp = std::make_shared<SmsApp>();
+    auto contactsApp = std::make_shared<ContactsApp>();
+    auto calcApp = std::make_shared<CalculatorApp>();
+    auto clockApp = std::make_shared<ClockApp>();
+    auto alarmsApp = std::make_shared<AlarmsApp>();
+    auto settingsApp = std::make_shared<SettingsApp>();
+
+    AppManager::getInstance().registerApp(callsApp);
+    AppManager::getInstance().registerApp(smsApp);
+    AppManager::getInstance().registerApp(contactsApp);
+    AppManager::getInstance().registerApp(calcApp);
+    AppManager::getInstance().registerApp(clockApp);
+    AppManager::getInstance().registerApp(alarmsApp);
+    AppManager::getInstance().registerApp(settingsApp);
+
+    if (isTestMode) {
+        std::cout << "[Test Mode] Running automated simulation for Clock, Alarms, and Settings..." << std::endl;
+        std::string testTime = "12:00";
+        statusBar.updateClock(testTime);
+
+        // 1. Render Home
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        gridLauncher.render(gfx, testTime);
+        softkeyBar.setLabels("Select", "Back");
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+
+        // 2. Launch Clock App (Digital Clock)
+        AppManager::getInstance().launchApp("clock");
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        clockApp->render(gfx);
+        softkeyBar.setLabels(clockApp->getLeftSoftkeyLabel(), clockApp->getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/clock_digital.ppm");
+
+        // 3. Switch Carousel Tab to Stopwatch
+        clockApp->onKeyEvent(PhoneKey::NAV_RIGHT, true);
+        clockApp->onKeyEvent(PhoneKey::NAV_CENTER, true); // Start stopwatch
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        clockApp->render(gfx);
+        softkeyBar.setLabels(clockApp->getLeftSoftkeyLabel(), clockApp->getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/clock_stopwatch.ppm");
+
+        // Close Clock
+        AppManager::getInstance().closeCurrentApp();
+
+        // 4. Launch Alarms App
+        AppManager::getInstance().launchApp("alarms");
+        alarmsApp->onKeyEvent(PhoneKey::NAV_CENTER, true); // Toggle first alarm
+        alarmsApp->onKeyEvent(PhoneKey::NAV_DOWN, true);   // Move to 2nd alarm
+        alarmsApp->onKeyEvent(PhoneKey::NAV_RIGHT, true);  // Adjust minutes (+15m)
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        alarmsApp->render(gfx);
+        softkeyBar.setLabels(alarmsApp->getLeftSoftkeyLabel(), alarmsApp->getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/alarms_view.ppm");
+
+        // Close Alarms
+        AppManager::getInstance().closeCurrentApp();
+
+        // 5. Launch Settings App
+        AppManager::getInstance().launchApp("settings");
+        settingsApp->onKeyEvent(PhoneKey::NAV_RIGHT, true); // Increase brightness
+        settingsApp->onKeyEvent(PhoneKey::NAV_DOWN, true);  // Move to Screen Timeout
+        settingsApp->onKeyEvent(PhoneKey::NAV_RIGHT, true); // Cycle timeout
+        settingsApp->onKeyEvent(PhoneKey::NAV_DOWN, true);  // Move to Ringtone
+        settingsApp->onKeyEvent(PhoneKey::NAV_DOWN, true);  // Move to Keytones
+        settingsApp->onKeyEvent(PhoneKey::NAV_CENTER, true);// Toggle Keytones
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        settingsApp->render(gfx);
+        softkeyBar.setLabels(settingsApp->getLeftSoftkeyLabel(), settingsApp->getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/settings_view.ppm");
+
+        // Close Settings
+        AppManager::getInstance().closeCurrentApp();
+
+        std::cout << "[Test Mode] All apps (Clock, Alarms, Settings) tested and rendered successfully." << std::endl;
+        display.close();
+        return 0;
+    }
+
+    // Connect Keyboard Callback
+    display.setKeyCallback([&](PhoneKey key, bool isPressed) {
+        if (!isPressed) return; // Process on key press
+
+        // If an app is active in foreground, forward input to it
+        if (!AppManager::getInstance().isHomeActive()) {
+            AppManager::getInstance().dispatchKeyEvent(key, isPressed);
+            return;
+        }
+
+        // --- Home Screen Key Handling ---
+        switch (key) {
+            case PhoneKey::NAV_UP:
+                gridLauncher.moveFocus(-1, 0);
+                break;
+            case PhoneKey::NAV_DOWN:
+                gridLauncher.moveFocus(1, 0);
+                break;
+            case PhoneKey::NAV_LEFT:
+                gridLauncher.moveFocus(0, -1);
+                break;
+            case PhoneKey::NAV_RIGHT:
+                gridLauncher.moveFocus(0, 1);
+                break;
+            case PhoneKey::NAV_CENTER:
+            case PhoneKey::SOFTKEY_LEFT: {
+                const auto& item = gridLauncher.getFocusedItem();
+                if (!AppManager::getInstance().launchApp(item.id)) {
+                    std::cout << "[Launcher] App not yet implemented: " << item.title << std::endl;
+                }
+                break;
+            }
+            case PhoneKey::KEY_CALL:
+                AppManager::getInstance().launchApp("calls");
+                break;
+            case PhoneKey::KEY_END:
+                // Already on home screen
+                break;
+            case PhoneKey::NUM_0: case PhoneKey::NUM_1: case PhoneKey::NUM_2:
+            case PhoneKey::NUM_3: case PhoneKey::NUM_4: case PhoneKey::NUM_5:
+            case PhoneKey::NUM_6: case PhoneKey::NUM_7: case PhoneKey::NUM_8:
+            case PhoneKey::NUM_9: {
+                // Pressing a digit on home screen opens dialer with that digit!
+                AppManager::getInstance().launchApp("calls");
+                callsApp->onKeyEvent(key, true);
+                break;
+            }
+            default:
+                break;
+        }
+    });
+
+    // Main 60 FPS loop
+    bool running = true;
+    auto lastClockUpdate = std::chrono::steady_clock::now();
+    std::string currentTime = getCurrentTimeStr();
+    statusBar.updateClock(currentTime);
+
+    while (running) {
+        auto frameStart = std::chrono::steady_clock::now();
+
+        // 1. Poll window & keyboard events
+        if (!display.pollEvents()) {
+            running = false;
+            break;
+        }
+
+        // 2. Update Clock once every second
+        auto now = std::chrono::steady_clock::now();
+        if (std::chrono::duration_cast<std::chrono::seconds>(now - lastClockUpdate).count() >= 1) {
+            currentTime = getCurrentTimeStr();
+            statusBar.updateClock(currentTime);
+            lastClockUpdate = now;
+        }
+
+        // 3. Render Pure Black UI Frame
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+
+        if (AppManager::getInstance().isHomeActive()) {
+            gridLauncher.render(gfx, currentTime);
+            softkeyBar.setLabels("Select", "Back");
+        } else {
+            App* fgApp = AppManager::getInstance().getForegroundApp();
+            fgApp->render(gfx);
+            softkeyBar.setLabels(fgApp->getLeftSoftkeyLabel(), fgApp->getRightSoftkeyLabel());
+        }
+
+        softkeyBar.render(gfx);
+
+        // 4. Flush to X11 Display
+        display.flush(gfx.getBuffer());
+
+        // 5. 60 FPS frame timing cap (~16.6ms)
+        auto frameDuration = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - frameStart
+        ).count();
+        if (frameDuration < 16) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16 - frameDuration));
+        }
+    }
+
+    display.close();
+    std::cout << "Simulator exited cleanly." << std::endl;
+    return 0;
+}

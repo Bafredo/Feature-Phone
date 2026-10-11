@@ -1,23 +1,26 @@
 #pragma once
 #include <string>
-
-struct _lv_obj_t;
-typedef struct _lv_obj_t lv_obj_t;
+#include "graphics.h"
 
 class StatusBar {
 public:
-    void init(lv_obj_t* parent);
+    StatusBar();
+
+    void render(Graphics& gfx);
     void updateClock(const std::string& timeStr);
     void updateBattery(int percentage, bool isCharging);
     void updateCellularSignal(int bars); // 0 to 4
     void updateWifiStatus(bool isConnected, bool isApMode);
     void setCarrierName(const std::string& name);
 
+    const std::string& getClock() const { return clockText; }
+
 private:
-    lv_obj_t* container{nullptr};
-    lv_obj_t* labelCarrier{nullptr};
-    lv_obj_t* labelTime{nullptr};
-    lv_obj_t* iconBattery{nullptr};
-    lv_obj_t* iconSignal{nullptr};
-    lv_obj_t* iconWifi{nullptr};
+    std::string carrierName{"ZeroPhone OS"};
+    std::string clockText{"12:00"};
+    int batteryPercentage{85};
+    bool batteryCharging{false};
+    int signalBars{3};
+    bool wifiConnected{true};
+    bool wifiApMode{false};
 };
