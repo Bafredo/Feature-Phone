@@ -22,6 +22,10 @@ wait $PID_L
 wait $PID_T
 wait $PID_W
 
+# Build native C keypad controller
+"$ROOT_DIR/os/toolchain/bin/arm-linux-gcc" -O2 "$ROOT_DIR/os/tools/keypad_cli.c" -o "$ROOT_DIR/os/qemu/rootfs/usr/bin/keypad"
+chmod +x "$ROOT_DIR/os/qemu/rootfs/usr/bin/keypad"
+
 END_TIME=$(date +%s%N)
 ELAPSED_MS=$(( (END_TIME - START_TIME) / 1000000 ))
 echo "All binaries cross-compiled in ${ELAPSED_MS} ms."

@@ -146,7 +146,7 @@ static PhoneKey mapLinuxKey(uint16_t code) {
 
         case KEY_KPASTERISK: return PhoneKey::KEY_STAR;
         case KEY_GRAVE: case KEY_SLASH: return PhoneKey::KEY_HASH;
-        default: return PhoneKey::NAV_CENTER;
+        default: return PhoneKey::UNKNOWN;
     }
 }
 
@@ -156,8 +156,10 @@ bool FramebufferDisplayDriver::pollEvents() {
         while (::read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
             if (ev.type == EV_KEY && keyCallback) {
                 PhoneKey pk = mapLinuxKey(ev.code);
-                bool isPressed = (ev.value != 0); // 1 = press, 2 = autorepeat
-                keyCallback(pk, isPressed);
+                if (pk != PhoneKey::UNKNOWN) {
+                    bool isPressed = (ev.value != 0); // 1 = press, 2 = autorepeat
+                    keyCallback(pk, isPressed);
+                }
             }
         }
     }
@@ -189,9 +191,9 @@ bool FramebufferDisplayDriver::pollEvents() {
                         case 'd': case 'D': case 's': case 'S': pk = PhoneKey::NAV_DOWN; match = true; break;
                         case 'l': case 'L': case 'a': case 'A': pk = PhoneKey::NAV_LEFT; match = true; break;
                         case 'r': case 'R': case 'f': case 'F': pk = PhoneKey::NAV_RIGHT; match = true; break;
-                        case '\n': case '\r': case ' ': case 'c': case 'C': pk = PhoneKey::NAV_CENTER; match = true; break;
-                        case 'q': case 'Q': case '[': pk = PhoneKey::SOFTKEY_LEFT; match = true; break;
-                        case 'b': case 'B': case ']': case 0x7F: case 0x08: pk = PhoneKey::SOFTKEY_RIGHT; match = true; break;
+                        case '\n': case '\r': case ' ': pk = PhoneKey::NAV_CENTER; match = true; break;
+                        case 'q': case 'Q': pk = PhoneKey::SOFTKEY_LEFT; match = true; break;
+                        case 'b': case 'B': case 0x7F: case 0x08: pk = PhoneKey::SOFTKEY_RIGHT; match = true; break;
                         case '0': pk = PhoneKey::NUM_0; match = true; break;
                         case '1': pk = PhoneKey::NUM_1; match = true; break;
                         case '2': pk = PhoneKey::NUM_2; match = true; break;
@@ -204,7 +206,7 @@ bool FramebufferDisplayDriver::pollEvents() {
                         case '9': pk = PhoneKey::NUM_9; match = true; break;
                         case '*': pk = PhoneKey::KEY_STAR; match = true; break;
                         case '#': pk = PhoneKey::KEY_HASH; match = true; break;
-                        case 'g': case 'G': pk = PhoneKey::KEY_CALL; match = true; break;
+                        case 'c': case 'C': case 'g': case 'G': pk = PhoneKey::KEY_CALL; match = true; break;
                         case 'e': case 'E': case 'x': case 'X': pk = PhoneKey::KEY_END; match = true; break;
                         default: break;
                     }

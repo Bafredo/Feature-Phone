@@ -118,7 +118,7 @@ PhoneKey X11DisplayDriver::mapKeySym(KeySym sym) {
         case XK_asterisk: case XK_KP_Multiply: return PhoneKey::KEY_STAR;
         case XK_numbersign: return PhoneKey::KEY_HASH;
 
-        default:           return PhoneKey::NAV_CENTER;
+        default:           return PhoneKey::UNKNOWN;
     }
 }
 
@@ -135,8 +135,9 @@ bool X11DisplayDriver::pollEvents() {
             }
         } else if (ev.type == KeyPress || ev.type == KeyRelease) {
             KeySym sym = XLookupKeysym(&ev.xkey, 0);
-            if (keyCallback) {
-                keyCallback(mapKeySym(sym), ev.type == KeyPress);
+            PhoneKey pk = mapKeySym(sym);
+            if (pk != PhoneKey::UNKNOWN && keyCallback) {
+                keyCallback(pk, ev.type == KeyPress);
             }
         }
     }

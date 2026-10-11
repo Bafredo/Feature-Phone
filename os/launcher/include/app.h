@@ -5,6 +5,7 @@
 class Graphics;
 
 enum class PhoneKey {
+    UNKNOWN = 0,
     NAV_UP,
     NAV_DOWN,
     NAV_LEFT,
