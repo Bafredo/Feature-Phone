@@ -1,4 +1,8 @@
+#ifndef TARGET_EMBEDDED
 #include "x11_display.h"
+#endif
+#include "fb_display.h"
+#include <memory>
 #include "graphics.h"
 #include "theme.h"
 #include "status_bar.h"
@@ -61,9 +65,19 @@ int main(int argc, char* argv[]) {
     std::cout << "  • 'C' / 'E'         : Green Call / Red End buttons" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    X11DisplayDriver display;
-    if (!display.init(scale)) {
-        std::cerr << "Failed to initialize X11 simulator window." << std::endl;
+    std::unique_ptr<DisplayDriver> display;
+#ifndef TARGET_EMBEDDED
+    if (std::getenv("DISPLAY") != nullptr) {
+        display = std::make_unique<X11DisplayDriver>();
+    } else {
+        display = std::make_unique<FramebufferDisplayDriver>();
+    }
+#else
+    display = std::make_unique<FramebufferDisplayDriver>();
+#endif
+
+    if (!display->init(scale)) {
+        std::cerr << "Failed to initialize display driver." << std::endl;
         return 1;
     }
 
@@ -130,7 +144,7 @@ int main(int argc, char* argv[]) {
         gridLauncher.render(gfx, testTime);
         softkeyBar.setLabels("Select", "Back");
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
 
         // 2. Launch Clock App (Digital Clock)
         AppManager::getInstance().launchApp("clock");
@@ -139,7 +153,7 @@ int main(int argc, char* argv[]) {
         clockApp->render(gfx);
         softkeyBar.setLabels(clockApp->getLeftSoftkeyLabel(), clockApp->getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/clock_digital.ppm");
 
         // 3. Switch Carousel Tab to Stopwatch
@@ -151,7 +165,7 @@ int main(int argc, char* argv[]) {
         clockApp->render(gfx);
         softkeyBar.setLabels(clockApp->getLeftSoftkeyLabel(), clockApp->getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/clock_stopwatch.ppm");
 
         // Close Clock
@@ -167,7 +181,7 @@ int main(int argc, char* argv[]) {
         alarmsApp->render(gfx);
         softkeyBar.setLabels(alarmsApp->getLeftSoftkeyLabel(), alarmsApp->getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/alarms_view.ppm");
 
         // Close Alarms
@@ -186,7 +200,7 @@ int main(int argc, char* argv[]) {
         settingsApp->render(gfx);
         softkeyBar.setLabels(settingsApp->getLeftSoftkeyLabel(), settingsApp->getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/settings_view.ppm");
 
         // Close Settings
@@ -199,7 +213,7 @@ int main(int argc, char* argv[]) {
         InterruptManager::getInstance().render(gfx);
         softkeyBar.setLabels(InterruptManager::getInstance().getLeftSoftkeyLabel(), InterruptManager::getInstance().getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/sim_incoming_call.ppm");
         InterruptManager::getInstance().dismissCurrentInterrupt();
 
@@ -211,7 +225,7 @@ int main(int argc, char* argv[]) {
         InterruptManager::getInstance().render(gfx);
         softkeyBar.setLabels(InterruptManager::getInstance().getLeftSoftkeyLabel(), InterruptManager::getInstance().getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/sim_ussd_dialog.ppm");
         InterruptManager::getInstance().dismissCurrentInterrupt();
 
@@ -226,7 +240,7 @@ int main(int argc, char* argv[]) {
         InterruptManager::getInstance().render(gfx);
         softkeyBar.setLabels(InterruptManager::getInstance().getLeftSoftkeyLabel(), InterruptManager::getInstance().getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/sim_stk_mpesa.ppm");
         InterruptManager::getInstance().dismissCurrentInterrupt();
 
@@ -237,7 +251,7 @@ int main(int argc, char* argv[]) {
         wifiApp->render(gfx);
         softkeyBar.setLabels(wifiApp->getLeftSoftkeyLabel(), wifiApp->getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/wifi_station.ppm");
 
         // Switch to Hotspot (AP) tab and activate hotspot
@@ -248,17 +262,17 @@ int main(int argc, char* argv[]) {
         wifiApp->render(gfx);
         softkeyBar.setLabels(wifiApp->getLeftSoftkeyLabel(), wifiApp->getRightSoftkeyLabel());
         softkeyBar.render(gfx);
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/wifi_hotspot.ppm");
         AppManager::getInstance().closeCurrentApp();
 
         std::cout << "[Test Mode] All apps, interrupts, and Wi-Fi features tested and rendered successfully." << std::endl;
-        display.close();
+        display->close();
         return 0;
     }
 
     // Connect Keyboard Callback
-    display.setKeyCallback([&](PhoneKey key, bool isPressed) {
+    display->setKeyCallback([&](PhoneKey key, bool isPressed) {
         if (!isPressed) return; // Process on key press
 
         // Priority 0: Active Interrupt takes highest precedence
@@ -325,7 +339,7 @@ int main(int argc, char* argv[]) {
         auto frameStart = std::chrono::steady_clock::now();
 
         // 1. Poll window & keyboard events
-        if (!display.pollEvents()) {
+        if (!display->pollEvents()) {
             running = false;
             break;
         }
@@ -358,7 +372,7 @@ int main(int argc, char* argv[]) {
         softkeyBar.render(gfx);
 
         // 4. Flush to X11 Display
-        display.flush(gfx.getBuffer());
+        display->flush(gfx.getBuffer());
 
         // 5. 60 FPS frame timing cap (~16.6ms)
         auto frameDuration = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -369,7 +383,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    display.close();
+    display->close();
     std::cout << "Simulator exited cleanly." << std::endl;
     return 0;
 }

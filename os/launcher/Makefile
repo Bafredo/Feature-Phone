@@ -22,9 +22,33 @@ OBJS = $(patsubst %.cpp, $(OBJDIR)/%.o, $(notdir $(SRCS)))
 DEPS = $(OBJS:.o=.d)
 TARGET = $(BINDIR)/launcher_sim
 
-.PHONY: all clean run
+ARM_CXX = ../toolchain/bin/arm-linux-g++
+ARM_CXXFLAGS = -std=c++17 -O2 -Wall -Wextra -DTARGET_EMBEDDED \
+               -Iinclude -Iapps/calls -Iapps/sms -Iapps/contacts -Iapps/calculator \
+               -Iapps/clock -Iapps/alarms -Iapps/settings -Iapps/wifi
+ARM_LDFLAGS = -lpthread
+
+ARM_SRCS = $(filter-out $(SRCDIR)/x11_display.cpp, $(wildcard $(SRCDIR)/*.cpp)) \
+           $(wildcard apps/calls/*.cpp) \
+           $(wildcard apps/sms/*.cpp) \
+           $(wildcard apps/contacts/*.cpp) \
+           $(wildcard apps/calculator/*.cpp) \
+           $(wildcard apps/clock/*.cpp) \
+           $(wildcard apps/alarms/*.cpp) \
+           $(wildcard apps/settings/*.cpp) \
+           $(wildcard apps/wifi/*.cpp)
+
+ARM_TARGET = $(BINDIR)/launcher_arm
+
+.PHONY: all clean run arm
 
 all: $(TARGET)
+
+arm: $(ARM_TARGET)
+
+$(ARM_TARGET): $(ARM_SRCS) | $(BINDIR)
+	$(ARM_CXX) $(ARM_CXXFLAGS) $(ARM_SRCS) -o $@ $(ARM_LDFLAGS)
+	@echo "Built ARM binary: $@"
 
 $(TARGET): $(OBJS) | $(BINDIR)
 	$(CXX) $(OBJS) -o $@ $(LDFLAGS)

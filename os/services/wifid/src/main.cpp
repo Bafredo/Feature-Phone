@@ -1,12 +1,14 @@
 #include "wifi_manager.h"
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/select.h>
 #include <unistd.h>
 #include <csignal>
 #include <iostream>
 #include <sstream>
 #include <thread>
 #include <atomic>
+#include <cstring>
 
 static std::atomic<bool> g_shutdown{false};
 

@@ -13,3 +13,9 @@ launcher_sim
 # ESP32 test rig build
 keypad/test/.pio/
 keypad/test/.vscode/
+
+# QEMU & Toolchain artifacts
+os/toolchain/
+os/qemu/build/
+os/qemu/rootfs.ext4
+*.ext4

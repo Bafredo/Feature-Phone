@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <iostream>
 #include <sstream>
+#include <cstring>
 
 TelephonyClient& TelephonyClient::getInstance() {
     static TelephonyClient instance;

@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <iostream>
 #include <algorithm>
+#include <cstring>
 
 IpcServer::IpcServer(const std::string& socketPath)
     : socketPath(socketPath) {}

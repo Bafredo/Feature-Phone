@@ -11,9 +11,20 @@ OBJS = $(patsubst $(SRCDIR)/%.cpp, $(OBJDIR)/%.o, $(SRCS))
 DEPS = $(OBJS:.o=.d)
 TARGET = $(BINDIR)/wifid
 
-.PHONY: all clean
+ARM_CXX = ../../toolchain/bin/arm-linux-g++
+ARM_CXXFLAGS = -std=c++17 -O2 -Wall -Wextra -Iinclude
+ARM_LDFLAGS = -lpthread
+ARM_TARGET = $(BINDIR)/wifid_arm
+
+.PHONY: all clean arm
 
 all: $(TARGET)
+
+arm: $(ARM_TARGET)
+
+$(ARM_TARGET): $(SRCS) | $(BINDIR)
+	$(ARM_CXX) $(ARM_CXXFLAGS) $(SRCS) -o $@ $(ARM_LDFLAGS)
+	@echo "Built ARM binary: $@"
 
 $(TARGET): $(OBJS) | $(BINDIR)
 	$(CXX) $(OBJS) -o $@ $(LDFLAGS)
