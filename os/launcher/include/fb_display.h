@@ -27,4 +27,5 @@ private:
     struct fb_fix_screeninfo finfo{};
 
     std::vector<int> inputFds;
+    int fifoFd{-1};
 };

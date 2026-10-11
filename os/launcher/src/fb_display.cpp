@@ -14,6 +14,7 @@
 #include <iostream>
 #include <cstring>
 #include <glob.h>
+#include <sys/stat.h>
 
 FramebufferDisplayDriver::FramebufferDisplayDriver(const std::string& fbDevice,
                                                    const std::string& evDevice)
@@ -77,6 +78,15 @@ void FramebufferDisplayDriver::openInputDevices() {
             }
         }
         globfree(&globBuf);
+    }
+
+    // Interactive FIFO pipe for terminal / QEMU control
+    const char* fifoPath = "/tmp/phone_input";
+    ::unlink(fifoPath);
+    ::mkfifo(fifoPath, 0666);
+    fifoFd = ::open(fifoPath, O_RDWR | O_NONBLOCK);
+    if (fifoFd >= 0) {
+        std::cout << "[FB Input] Keypad FIFO ready at " << fifoPath << std::endl;
     }
 }
 
@@ -151,10 +161,72 @@ bool FramebufferDisplayDriver::pollEvents() {
             }
         }
     }
+
+    if (fifoFd >= 0 && keyCallback) {
+        char buf[64];
+        ssize_t n = ::read(fifoFd, buf, sizeof(buf) - 1);
+        if (n > 0) {
+            for (ssize_t i = 0; i < n; i++) {
+                char ch = buf[i];
+                PhoneKey pk = PhoneKey::NAV_CENTER;
+                bool match = false;
+
+                // Escape sequence \033[A (Up), \033[B (Down), \033[C (Right), \033[D (Left)
+                if (ch == 0x1B && i + 2 < n && buf[i + 1] == '[') {
+                    char dir = buf[i + 2];
+                    if (dir == 'A') { pk = PhoneKey::NAV_UP; match = true; }
+                    else if (dir == 'B') { pk = PhoneKey::NAV_DOWN; match = true; }
+                    else if (dir == 'C') { pk = PhoneKey::NAV_RIGHT; match = true; }
+                    else if (dir == 'D') { pk = PhoneKey::NAV_LEFT; match = true; }
+                    if (match) {
+                        i += 2;
+                    }
+                }
+
+                if (!match) {
+                    switch (ch) {
+                        case 'u': case 'U': case 'w': case 'W': pk = PhoneKey::NAV_UP; match = true; break;
+                        case 'd': case 'D': case 's': case 'S': pk = PhoneKey::NAV_DOWN; match = true; break;
+                        case 'l': case 'L': case 'a': case 'A': pk = PhoneKey::NAV_LEFT; match = true; break;
+                        case 'r': case 'R': case 'f': case 'F': pk = PhoneKey::NAV_RIGHT; match = true; break;
+                        case '\n': case '\r': case ' ': case 'c': case 'C': pk = PhoneKey::NAV_CENTER; match = true; break;
+                        case 'q': case 'Q': case '[': pk = PhoneKey::SOFTKEY_LEFT; match = true; break;
+                        case 'b': case 'B': case ']': case 0x7F: case 0x08: pk = PhoneKey::SOFTKEY_RIGHT; match = true; break;
+                        case '0': pk = PhoneKey::NUM_0; match = true; break;
+                        case '1': pk = PhoneKey::NUM_1; match = true; break;
+                        case '2': pk = PhoneKey::NUM_2; match = true; break;
+                        case '3': pk = PhoneKey::NUM_3; match = true; break;
+                        case '4': pk = PhoneKey::NUM_4; match = true; break;
+                        case '5': pk = PhoneKey::NUM_5; match = true; break;
+                        case '6': pk = PhoneKey::NUM_6; match = true; break;
+                        case '7': pk = PhoneKey::NUM_7; match = true; break;
+                        case '8': pk = PhoneKey::NUM_8; match = true; break;
+                        case '9': pk = PhoneKey::NUM_9; match = true; break;
+                        case '*': pk = PhoneKey::KEY_STAR; match = true; break;
+                        case '#': pk = PhoneKey::KEY_HASH; match = true; break;
+                        case 'g': case 'G': pk = PhoneKey::KEY_CALL; match = true; break;
+                        case 'e': case 'E': case 'x': case 'X': pk = PhoneKey::KEY_END; match = true; break;
+                        default: break;
+                    }
+                }
+
+                if (match) {
+                    keyCallback(pk, true);
+                    keyCallback(pk, false);
+                }
+            }
+        }
+    }
     return true; // Keep running
 }
 
 void FramebufferDisplayDriver::close() {
+    if (fifoFd >= 0) {
+        ::close(fifoFd);
+        fifoFd = -1;
+    }
+    ::unlink("/tmp/phone_input");
+
     for (int fd : inputFds) {
         if (fd >= 0) ::close(fd);
     }
