@@ -27,6 +27,7 @@ case "$1" in
             -dtb "$DTB" \
             -drive file="$ROOTFS",format=raw,if=sd \
             -append "$APPEND_CMD" \
+            -usb -device usb-kbd \
             -serial stdio
         ;;
     --screenshot|-s)
