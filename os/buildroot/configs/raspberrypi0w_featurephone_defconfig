@@ -1,0 +1,54 @@
+# Architecture
+BR2_arm=y
+BR2_arm1176jzf_s=y
+BR2_ARM_EABIHF=y
+BR2_ARM_FPU_VFPV2=y
+
+# Linux System & C Library (musl for speed and minimal footprint)
+BR2_TOOLCHAIN_BUILDROOT_MUSL=y
+BR2_TOOLCHAIN_BUILDROOT_CXX=y
+BR2_OPTIMIZE_S=y
+
+# Target System
+BR2_TARGET_GENERIC_HOSTNAME="zerophone"
+BR2_TARGET_GENERIC_ISSUE="FeaturePhone OS v1.0 (Pure Black Edition)"
+BR2_INIT_BUSYBOX=y
+BR2_ROOTFS_OVERLAY="board/raspberrypi0w/overlay"
+BR2_ROOTFS_POST_BUILD_SCRIPT="board/raspberrypi0w/post-build.sh"
+
+# Raspberry Pi Kernel
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github.com/raspberrypi/linux/archive/refs/tags/raspberrypi-kernel_1.20230405-1.tar.gz"
+BR2_LINUX_KERNEL_DEFCONFIG="bcmrpi"
+BR2_LINUX_KERNEL_DTS_SUPPORT=y
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="bcm2708-rpi-zero-w"
+
+# Raspberry Pi Bootloader & Firmware
+BR2_PACKAGE_RPI_FIRMWARE=y
+BR2_PACKAGE_RPI_FIRMWARE_BOOTCODE_BIN=y
+BR2_PACKAGE_RPI_FIRMWARE_START_X=y
+
+# Wi-Fi Firmware & Networking Stack
+BR2_PACKAGE_RPI_WIFI_FIRMWARE=y
+BR2_PACKAGE_WIRELESS_REGDB=y
+BR2_PACKAGE_IW=y
+BR2_PACKAGE_WPA_SUPPLICANT=y
+BR2_PACKAGE_WPA_SUPPLICANT_CLI=y
+BR2_PACKAGE_HOSTAPD=y
+BR2_PACKAGE_DNSMASQ=y
+
+# SSH Remote Management
+BR2_PACKAGE_DROPBEAR=y
+
+# Audio Support
+BR2_PACKAGE_ALSA_LIB=y
+BR2_PACKAGE_ALSA_UTILS=y
+
+# Input & Hardware Tools
+BR2_PACKAGE_EVTEST=y
+
+# Root Filesystem: Read-Only SquashFS + SD Image
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_EXT2=y
+BR2_TARGET_ROOTFS_EXT2_4=y

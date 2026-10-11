@@ -16,6 +16,7 @@
 #include "../apps/clock/clock_app.h"
 #include "../apps/alarms/alarms_app.h"
 #include "../apps/settings/settings_app.h"
+#include "../apps/wifi/wifi_app.h"
 
 #include <iostream>
 #include <chrono>
@@ -79,6 +80,7 @@ int main(int argc, char* argv[]) {
     auto clockApp = std::make_shared<ClockApp>();
     auto alarmsApp = std::make_shared<AlarmsApp>();
     auto settingsApp = std::make_shared<SettingsApp>();
+    auto wifiApp = std::make_shared<WifiApp>();
 
     AppManager::getInstance().registerApp(callsApp);
     AppManager::getInstance().registerApp(smsApp);
@@ -87,6 +89,7 @@ int main(int argc, char* argv[]) {
     AppManager::getInstance().registerApp(clockApp);
     AppManager::getInstance().registerApp(alarmsApp);
     AppManager::getInstance().registerApp(settingsApp);
+    AppManager::getInstance().registerApp(wifiApp);
 
     // Initialize Telephony Event Handlers & IPC Client
     TelephonyEventHandlers thHandlers;
@@ -227,7 +230,29 @@ int main(int argc, char* argv[]) {
         gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/sim_stk_mpesa.ppm");
         InterruptManager::getInstance().dismissCurrentInterrupt();
 
-        std::cout << "[Test Mode] All apps and telephony interrupts tested and rendered successfully." << std::endl;
+        // 9. Launch Wi-Fi App (Station / Client Mode)
+        AppManager::getInstance().launchApp("wifi");
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        wifiApp->render(gfx);
+        softkeyBar.setLabels(wifiApp->getLeftSoftkeyLabel(), wifiApp->getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/wifi_station.ppm");
+
+        // Switch to Hotspot (AP) tab and activate hotspot
+        wifiApp->onKeyEvent(PhoneKey::NAV_RIGHT, true);
+        wifiApp->onKeyEvent(PhoneKey::NAV_CENTER, true); // Toggle Hotspot active
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        wifiApp->render(gfx);
+        softkeyBar.setLabels(wifiApp->getLeftSoftkeyLabel(), wifiApp->getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/wifi_hotspot.ppm");
+        AppManager::getInstance().closeCurrentApp();
+
+        std::cout << "[Test Mode] All apps, interrupts, and Wi-Fi features tested and rendered successfully." << std::endl;
         display.close();
         return 0;
     }

@@ -1,0 +1,77 @@
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/input/input.h>
+
+/ {
+    compatible = "brcm,bcm2835";
+
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            phone_keys: gpio_keys {
+                compatible = "gpio-keys";
+                status = "okay";
+                #address-cells = <1>;
+                #size-cells = <0>;
+
+                // 5-Way D-Pad
+                nav_up {
+                    label = "Nav Up";
+                    linux,code = <103>; // KEY_UP
+                    gpios = <&gpio 17 1>; // Active low with internal pull-up
+                };
+
+                nav_down {
+                    label = "Nav Down";
+                    linux,code = <108>; // KEY_DOWN
+                    gpios = <&gpio 27 1>;
+                };
+
+                nav_left {
+                    label = "Nav Left";
+                    linux,code = <105>; // KEY_LEFT
+                    gpios = <&gpio 22 1>;
+                };
+
+                nav_right {
+                    label = "Nav Right";
+                    linux,code = <106>; // KEY_RIGHT
+                    gpios = <&gpio 23 1>;
+                };
+
+                nav_center {
+                    label = "Nav OK";
+                    linux,code = <28>; // KEY_ENTER
+                    gpios = <&gpio 4 1>;
+                };
+
+                // Softkeys
+                softkey_left {
+                    label = "Left Softkey";
+                    linux,code = <59>; // KEY_F1
+                    gpios = <&gpio 26 1>;
+                };
+
+                softkey_right {
+                    label = "Right Softkey";
+                    linux,code = <60>; // KEY_F2
+                    gpios = <&gpio 19 1>;
+                };
+
+                // Call / End Buttons
+                button_call {
+                    label = "Green Call";
+                    linux,code = <169>; // KEY_PHONE
+                    gpios = <&gpio 14 1>;
+                };
+
+                button_end {
+                    label = "Red End";
+                    linux,code = <247>; // KEY_HANGUP
+                    gpios = <&gpio 15 1>;
+                };
+            };
+        };
+    };
+};

@@ -197,10 +197,11 @@ FeaturePhone/
 - [x] Implement Proactive SIM Command engine for STK (`+STKPCI`, `AT+STKTR`, M-Pesa PIN dialogs).
 - [x] Build UNIX domain socket IPC interface between `telephonyd` and the UI apps (`/tmp/telephonyd.sock`).
 - [x] Implement full-screen telephony interrupts (Incoming Call, USSD menus, STK M-Pesa prompt).
-- [ ] Implement `wifid` script/daemon for switching between Wi-Fi Station and Hotspot modes.
+- [x] Implement `wifid` script/daemon for switching between Wi-Fi Station and Hotspot modes.
 
 ### Phase 4: Minimal Linux OS (Buildroot)
-- [ ] Configure custom Buildroot image for Pi Zero W (`musl`, BusyBox `init`, stripped kernel).
-- [ ] Integrate ST7789/ILI9341 SPI display driver via Device Tree overlay.
-- [ ] Configure read-only root filesystem with writable overlay for user data.
-- [ ] Set up Dropbear SSH server and auto-boot into C++ launcher on `/dev/tty1`.
+- [x] Configure custom Buildroot image for Pi Zero W (`musl`, BusyBox `init`, stripped kernel).
+- [x] Integrate ST7789/ILI9341 SPI display driver via Device Tree overlay (`tft240x320-spi.dts`).
+- [x] Integrate 3x4 matrix keypad and 5-way D-Pad via Device Tree overlays (`matrix-keypad.dts`, `nav-buttons.dts`).
+- [x] Configure read-only root filesystem (`squashfs`) with writable overlay for user data.
+- [x] Set up Dropbear SSH server and auto-boot into C++ launcher on `/dev/tty1` via `/etc/init.d/S99launcher`.

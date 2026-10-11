@@ -1,0 +1,37 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "brcm,bcm2835";
+
+    fragment@0 {
+        target = <&spi0>;
+        __overlay__ {
+            status = "okay";
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            st7789: st7789@0 {
+                compatible = "sitronix,st7789v";
+                reg = <0>; // Chip select CE0
+                status = "okay";
+                spi-max-frequency = <32000000>;
+                rotate = <0>;
+                bgr = <0>;
+                fps = <60>;
+                buswidth = <8>;
+                reset-gpios = <&gpio 25 1>; // GPIO 25 active-low
+                dc-gpios = <&gpio 24 0>;    // GPIO 24 Data/Command
+                led-gpios = <&gpio 18 0>;   // GPIO 18 Backlight PWM
+                debug = <0>;
+            };
+        };
+    };
+
+    fragment@1 {
+        target = <&spidev0>;
+        __overlay__ {
+            status = "disabled";
+        };
+    };
+};

@@ -1,0 +1,34 @@
+# ========================================================
+# FeaturePhone OS - Raspberry Pi Zero W config.txt
+# ========================================================
+
+# Silence boot logo and delay
+disable_splash=1
+boot_delay=0
+
+# Fast CPU clock
+arm_freq=1000
+core_freq=400
+sdram_freq=450
+
+# Enable Hardware SPI & I2C
+dtparam=spi=on
+dtparam=i2c_arm=off
+
+# Audio Output via PWM / DAC
+dtparam=audio=on
+
+# SIM800C High-Speed UART (PL011 on GPIO 14/15)
+enable_uart=1
+dtoverlay=miniuart-bt
+
+# Custom Device Tree Overlays
+dtoverlay=tft240x320-spi
+dtoverlay=matrix-keypad
+dtoverlay=nav-buttons
+
+# Framebuffer Configuration (Pure Black 240x320 Portrait)
+framebuffer_width=240
+framebuffer_height=320
+framebuffer_depth=16
+display_rotate=0

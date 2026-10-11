@@ -1,0 +1,54 @@
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/input/input.h>
+
+/ {
+    compatible = "brcm,bcm2835";
+
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            keypad: matrix_keypad {
+                compatible = "gpio-matrix-keypad";
+                status = "okay";
+                pinctrl-names = "default";
+
+                debounce-delay-ms = <5>;
+                col-scan-delay-us = <2>;
+                drive-inactive-cols;
+
+                // 4 Rows (inputs with pulldown resistors)
+                row-gpios = <&gpio 5 0
+                             &gpio 6 0
+                             &gpio 12 0
+                             &gpio 13 0>;
+
+                // 3 Columns (driven active-high outputs)
+                col-gpios = <&gpio 16 0
+                             &gpio 20 0
+                             &gpio 21 0>;
+
+                // Format: MATRIX_KEY(row, col, keycode)
+                // row<<24 | col<<16 | keycode
+                linux,keymap = <
+                    0x00000002  // Row 0, Col 0 -> KEY_1 (2)
+                    0x00010003  // Row 0, Col 1 -> KEY_2 (3)
+                    0x00020004  // Row 0, Col 2 -> KEY_3 (4)
+
+                    0x01000005  // Row 1, Col 0 -> KEY_4 (5)
+                    0x01010006  // Row 1, Col 1 -> KEY_5 (6)
+                    0x01020007  // Row 1, Col 2 -> KEY_6 (7)
+
+                    0x02000008  // Row 2, Col 0 -> KEY_7 (8)
+                    0x02010009  // Row 2, Col 1 -> KEY_8 (9)
+                    0x0202000a  // Row 2, Col 2 -> KEY_9 (10)
+
+                    0x03000037  // Row 3, Col 0 -> KEY_KPASTERISK (55)
+                    0x0301000b  // Row 3, Col 1 -> KEY_0 (11)
+                    0x03020029  // Row 3, Col 2 -> KEY_GRAVE / '#' (41)
+                >;
+            };
+        };
+    };
+};
