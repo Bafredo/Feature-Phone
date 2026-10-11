@@ -1,0 +1,31 @@
+# ========================================================
+# FeaturePhone OS - Hardware Boot Configuration
+# Target: Raspberry Pi Zero W / Zero 2 W
+# ========================================================
+
+# Fast boot
+disable_splash=1
+boot_delay=0
+arm_freq=1000
+core_freq=400
+sdram_freq=450
+
+# 32-bit ARMv6 kernel configuration
+arm_64bit=0
+kernel=kernel.img
+device_tree=bcm2708-rpi-zero-w.dtb
+
+# Hardware Buses
+dtparam=spi=on
+dtparam=i2c_arm=off
+dtparam=audio=on
+
+# SIM800C Telephony Serial Port (PL011 on GPIO 14/15)
+enable_uart=1
+dtoverlay=miniuart-bt
+
+# Framebuffer: Portrait Pure Black 240x320
+framebuffer_width=240
+framebuffer_height=320
+framebuffer_depth=16
+display_rotate=0

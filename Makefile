@@ -23,9 +23,13 @@ test-qemu:
 	@./os/tools/run_qemu.sh --screenshot /tmp/qemu_verify.ppm
 	@echo "Test completed successfully."
 
+# Flash to physical microSD card (runs with sudo)
+flash:
+	@sudo ./os/tools/flash_sdcard.sh
+
 clean:
 	@$(MAKE) -C os/launcher clean
 	@$(MAKE) -C os/services/telephonyd clean
 	@$(MAKE) -C os/services/wifid clean
 
-.PHONY: all arm pack qemu qemu-gui test-qemu clean
+.PHONY: all arm pack qemu qemu-gui test-qemu flash clean
