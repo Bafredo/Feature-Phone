@@ -193,9 +193,10 @@ FeaturePhone/
   - [ ] `Internet` (Minimal article/reader engine)
 
 ### Phase 3: Telephony & Networking Services
-- [ ] Implement `telephonyd` C++ daemon for SIM800C UART communication.
-- [ ] Implement Proactive SIM Command engine for STK (`+STKPCI`, `AT+STKTR`).
-- [ ] Build UNIX domain socket IPC interface between `telephonyd` and the UI apps.
+- [x] Implement `telephonyd` C++ daemon for SIM800C UART communication (real UART & mock simulator).
+- [x] Implement Proactive SIM Command engine for STK (`+STKPCI`, `AT+STKTR`, M-Pesa PIN dialogs).
+- [x] Build UNIX domain socket IPC interface between `telephonyd` and the UI apps (`/tmp/telephonyd.sock`).
+- [x] Implement full-screen telephony interrupts (Incoming Call, USSD menus, STK M-Pesa prompt).
 - [ ] Implement `wifid` script/daemon for switching between Wi-Fi Station and Hotspot modes.
 
 ### Phase 4: Minimal Linux OS (Buildroot)

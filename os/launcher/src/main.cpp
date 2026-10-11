@@ -5,6 +5,8 @@
 #include "softkey_bar.h"
 #include "grid_launcher.h"
 #include "app_manager.h"
+#include "interrupt_manager.h"
+#include "telephony_client.h"
 
 // Core Apps
 #include "../apps/calls/calls_app.h"
@@ -86,8 +88,36 @@ int main(int argc, char* argv[]) {
     AppManager::getInstance().registerApp(alarmsApp);
     AppManager::getInstance().registerApp(settingsApp);
 
+    // Initialize Telephony Event Handlers & IPC Client
+    TelephonyEventHandlers thHandlers;
+    thHandlers.onIncomingCall = [&](const std::string& number, const std::string& name) {
+        InterruptManager::getInstance().showIncomingCall(number, name);
+    };
+    thHandlers.onCallConnected = [&](const std::string& /*number*/) {
+        InterruptManager::getInstance().dismissCurrentInterrupt();
+        AppManager::getInstance().launchApp("calls");
+    };
+    thHandlers.onCallEnded = [&](const std::string& /*reason*/) {
+        InterruptManager::getInstance().dismissCurrentInterrupt();
+    };
+    thHandlers.onSmsReceived = [&](const std::string& /*sender*/, const std::string& /*text*/, bool /*flash*/) {
+        gridLauncher.setBadge("sms", 1);
+    };
+    thHandlers.onUssdResponse = [&](const std::string& msg, bool sessionActive) {
+        InterruptManager::getInstance().showUssdDialog(msg, sessionActive);
+    };
+    thHandlers.onStkPrompt = [&](const std::string& /*cmd*/, const std::string& title, const std::string& text, bool isPin) {
+        InterruptManager::getInstance().showStkPrompt(title, text, isPin);
+    };
+    thHandlers.onSignalUpdate = [&](int bars, int /*csq*/, const std::string& carrier) {
+        statusBar.updateCellularSignal(bars);
+        statusBar.setCarrierName(carrier);
+    };
+    TelephonyClient::getInstance().setHandlers(thHandlers);
+    TelephonyClient::getInstance().connect("/tmp/telephonyd.sock");
+
     if (isTestMode) {
-        std::cout << "[Test Mode] Running automated simulation for Clock, Alarms, and Settings..." << std::endl;
+        std::cout << "[Test Mode] Running automated simulation for Clock, Alarms, Settings & Telephony Interrupts..." << std::endl;
         std::string testTime = "12:00";
         statusBar.updateClock(testTime);
 
@@ -159,7 +189,45 @@ int main(int argc, char* argv[]) {
         // Close Settings
         AppManager::getInstance().closeCurrentApp();
 
-        std::cout << "[Test Mode] All apps (Clock, Alarms, Settings) tested and rendered successfully." << std::endl;
+        // 6. Test Incoming Call Telephony Interrupt
+        InterruptManager::getInstance().showIncomingCall("+254 712 345 678", "Alice");
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        InterruptManager::getInstance().render(gfx);
+        softkeyBar.setLabels(InterruptManager::getInstance().getLeftSoftkeyLabel(), InterruptManager::getInstance().getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/sim_incoming_call.ppm");
+        InterruptManager::getInstance().dismissCurrentInterrupt();
+
+        // 7. Test USSD Dialog Interrupt
+        InterruptManager::getInstance().showUssdDialog("Airtime balance: KES 250.00. 1: Buy Bundles, 2: M-Pesa Menu", true);
+        InterruptManager::getInstance().dispatchKeyEvent(PhoneKey::NUM_2, true);
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        InterruptManager::getInstance().render(gfx);
+        softkeyBar.setLabels(InterruptManager::getInstance().getLeftSoftkeyLabel(), InterruptManager::getInstance().getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/sim_ussd_dialog.ppm");
+        InterruptManager::getInstance().dismissCurrentInterrupt();
+
+        // 8. Test STK Proactive Command Interrupt (M-Pesa PIN Entry)
+        InterruptManager::getInstance().showStkPrompt("M-Pesa PIN", "Enter M-Pesa PIN:", true);
+        InterruptManager::getInstance().dispatchKeyEvent(PhoneKey::NUM_1, true);
+        InterruptManager::getInstance().dispatchKeyEvent(PhoneKey::NUM_2, true);
+        InterruptManager::getInstance().dispatchKeyEvent(PhoneKey::NUM_3, true);
+        InterruptManager::getInstance().dispatchKeyEvent(PhoneKey::NUM_4, true);
+        gfx.clear(Theme::COLOR_BG_CANVAS);
+        statusBar.render(gfx);
+        InterruptManager::getInstance().render(gfx);
+        softkeyBar.setLabels(InterruptManager::getInstance().getLeftSoftkeyLabel(), InterruptManager::getInstance().getRightSoftkeyLabel());
+        softkeyBar.render(gfx);
+        display.flush(gfx.getBuffer());
+        gfx.savePPM("/home/fred/.gemini/antigravity-cli/brain/57efc3cb-bed0-4b02-a925-28f404e8dba5/sim_stk_mpesa.ppm");
+        InterruptManager::getInstance().dismissCurrentInterrupt();
+
+        std::cout << "[Test Mode] All apps and telephony interrupts tested and rendered successfully." << std::endl;
         display.close();
         return 0;
     }
@@ -167,6 +235,12 @@ int main(int argc, char* argv[]) {
     // Connect Keyboard Callback
     display.setKeyCallback([&](PhoneKey key, bool isPressed) {
         if (!isPressed) return; // Process on key press
+
+        // Priority 0: Active Interrupt takes highest precedence
+        if (InterruptManager::getInstance().hasActiveInterrupt()) {
+            InterruptManager::getInstance().dispatchKeyEvent(key, isPressed);
+            return;
+        }
 
         // If an app is active in foreground, forward input to it
         if (!AppManager::getInstance().isHomeActive()) {
@@ -243,7 +317,11 @@ int main(int argc, char* argv[]) {
         gfx.clear(Theme::COLOR_BG_CANVAS);
         statusBar.render(gfx);
 
-        if (AppManager::getInstance().isHomeActive()) {
+        if (InterruptManager::getInstance().hasActiveInterrupt()) {
+            InterruptManager::getInstance().render(gfx);
+            softkeyBar.setLabels(InterruptManager::getInstance().getLeftSoftkeyLabel(),
+                                 InterruptManager::getInstance().getRightSoftkeyLabel());
+        } else if (AppManager::getInstance().isHomeActive()) {
             gridLauncher.render(gfx, currentTime);
             softkeyBar.setLabels("Select", "Back");
         } else {
