@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+[ ! -f /etc/featurephone.conf ] || . /etc/featurephone.conf
+export FEATUREPHONE_RUNTIME_DIR=${FEATUREPHONE_RUNTIME_DIR:-/run}
+export FEATUREPHONE_DATA_DIR=${FEATUREPHONE_DATA_DIR:-/data}
+FEATUREPHONE_MODE=${FEATUREPHONE_MODE:-hardware}
+PIDFILE="$FEATUREPHONE_RUNTIME_DIR/wifid.pid"
+case "${1:-}" in
+    start)
+        mkdir -p "$FEATUREPHONE_RUNTIME_DIR"
+        set --
+        if [ "$FEATUREPHONE_MODE" = simulation ]; then
+            set -- --mock
+        elif [ "$FEATUREPHONE_MODE" != hardware ]; then
+            echo "Invalid FeaturePhone mode" >&2
+            exit 1
+        fi
+        :
+        start-stop-daemon -S -b -m -p "$PIDFILE" -x /usr/bin/phone-supervise -- /usr/bin/wifid "$@"
+        ;;
+    stop)
+        start-stop-daemon -K -p "$PIDFILE" || true
+        ;;
+    restart)
+        "$0" stop
+        sleep 1
+        "$0" start
+        ;;
+    *) exit 2 ;;
+esac

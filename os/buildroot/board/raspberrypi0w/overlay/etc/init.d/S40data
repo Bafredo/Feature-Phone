@@ -1,0 +1,11 @@
+#!/bin/sh
+# A failed data mount remains a visible failure; never format media automatically.
+case "${1:-}" in
+    start)
+        mkdir -p /run/log /run/lock
+        mountpoint -q /data || mount /data || { echo 'Data partition unavailable' >&2; exit 1; }
+        chmod 700 /data
+        ;;
+    stop) sync ;;
+    *) exit 2 ;;
+esac

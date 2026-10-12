@@ -7,33 +7,30 @@ GridLauncher::GridLauncher() {
 }
 
 void GridLauncher::initDefaultItems() {
-    items = {
-        // --- Page 1 (9 items) ---
-        {"calls",      "Calls",      IconType::CALLS,      0},
-        {"sms",        "SMS",        IconType::SMS,        1}, // 1 unread message badge
-        {"contacts",   "Contacts",   IconType::CONTACTS,   0},
-        {"email",      "Email",      IconType::EMAIL,      0},
-        {"internet",   "Internet",   IconType::INTERNET,   0},
-        {"calculator", "Calculator", IconType::CALCULATOR, 0},
-        {"clock",      "Clock",      IconType::CLOCK,      0},
-        {"alarms",     "Alarms",     IconType::ALARMS,     0},
-        {"settings",   "Settings",   IconType::SETTINGS,   0},
-
-        // --- Page 2 (4 items, horizontal scrollable) ---
-        {"wifi",       "Wi-Fi",      IconType::WIFI,       0},
-        {"stk",        "SIM Apps",   IconType::STK,        0},
-        {"files",      "Files",      IconType::FILES,      0},
-        {"music",      "Music",      IconType::MUSIC,      0}
-    };
+    items = {{"calls", "Calls", IconType::CALLS, 0},
+             {"sms", "SMS", IconType::SMS, 0},
+             {"contacts", "Contacts", IconType::CONTACTS, 0},
+             {"calculator", "Calculator", IconType::CALCULATOR, 0},
+             {"clock", "Clock", IconType::CLOCK, 0},
+             {"alarms", "Alarms", IconType::ALARMS, 0},
+             {"settings", "Settings", IconType::SETTINGS, 0},
+             {"wifi", "Wi-Fi", IconType::WIFI, 0}};
     focusedIndex = 0; // Starts focused on "Calls"
 }
 
-void GridLauncher::addItem(const LauncherItem& item) {
+void GridLauncher::removeItem(const std::string &id) {
+    items.erase(std::remove_if(items.begin(), items.end(),
+                               [&](const LauncherItem &item) { return item.id == id; }),
+                items.end());
+    focusedIndex = std::min(focusedIndex, std::max(0, int(items.size()) - 1));
+}
+void GridLauncher::addItem(const LauncherItem &item) {
     items.push_back(item);
 }
 
 void GridLauncher::moveFocus(int deltaRow, int deltaCol) {
-    if (items.empty()) return;
+    if (items.empty())
+        return;
 
     int totalPages = getTotalPages();
     int curPage = getCurrentPage();
@@ -42,7 +39,8 @@ void GridLauncher::moveFocus(int deltaRow, int deltaCol) {
     int curCol = idxInPage % 3;
 
     if (deltaCol > 0) { // Moving Right
-        if (curCol < 2 && (focusedIndex + 1) < static_cast<int>(items.size()) && ((focusedIndex + 1) / 9 == curPage)) {
+        if (curCol < 2 && (focusedIndex + 1) < static_cast<int>(items.size()) &&
+            ((focusedIndex + 1) / 9 == curPage)) {
             focusedIndex++;
         } else {
             // Horizontal scroll to Next Page
@@ -69,7 +67,8 @@ void GridLauncher::moveFocus(int deltaRow, int deltaCol) {
 
     if (deltaRow > 0) { // Moving Down
         int targetIdx = focusedIndex + 3;
-        if (curRow < 2 && targetIdx < static_cast<int>(items.size()) && (targetIdx / 9 == curPage)) {
+        if (curRow < 2 && targetIdx < static_cast<int>(items.size()) &&
+            (targetIdx / 9 == curPage)) {
             focusedIndex = targetIdx;
         } else {
             // Wrap to top row of current page
@@ -92,12 +91,12 @@ void GridLauncher::moveFocus(int deltaRow, int deltaCol) {
     }
 }
 
-const LauncherItem& GridLauncher::getFocusedItem() const {
+const LauncherItem &GridLauncher::getFocusedItem() const {
     return items[focusedIndex];
 }
 
-void GridLauncher::setBadge(const std::string& id, int count) {
-    for (auto& item : items) {
+void GridLauncher::setBadge(const std::string &id, int count) {
+    for (auto &item : items) {
         if (item.id == id) {
             item.badgeCount = count;
             break;
@@ -105,9 +104,10 @@ void GridLauncher::setBadge(const std::string& id, int count) {
     }
 }
 
-void GridLauncher::render(Graphics& gfx, const std::string& timeText) {
+void GridLauncher::render(Graphics &gfx, const std::string &timeText) {
     // 1. Large Clock Centered
-    gfx.drawTextCentered(0, 36, Theme::SCREEN_WIDTH, timeText, Theme::COLOR_TEXT_PRIMARY, FontSize::LARGE);
+    gfx.drawTextCentered(0, 36, Theme::SCREEN_WIDTH, timeText, Theme::COLOR_TEXT_PRIMARY,
+                         FontSize::LARGE);
 
     // 2. Active Page Calculation
     int curPage = getCurrentPage();
@@ -117,7 +117,7 @@ void GridLauncher::render(Graphics& gfx, const std::string& timeText) {
 
     // 3. Render 3x3 App Grid for Current Page
     for (int i = startIdx; i < endIdx; i++) {
-        const auto& item = items[i];
+        const auto &item = items[i];
         int posInPage = i - startIdx;
         int row = posInPage / Theme::GRID_COLS;
         int col = posInPage % Theme::GRID_COLS;
@@ -128,15 +128,15 @@ void GridLauncher::render(Graphics& gfx, const std::string& timeText) {
 
         // Tile background & border
         if (isFocused) {
-            gfx.fillRoundedRect(x, y, Theme::TILE_WIDTH, Theme::TILE_HEIGHT,
-                                Theme::TILE_RADIUS, Theme::COLOR_TILE_FOCUSED_BG);
-            gfx.drawRoundedRect(x, y, Theme::TILE_WIDTH, Theme::TILE_HEIGHT,
-                                Theme::TILE_RADIUS, Theme::COLOR_TILE_FOCUSED_BD, 2);
+            gfx.fillRoundedRect(x, y, Theme::TILE_WIDTH, Theme::TILE_HEIGHT, Theme::TILE_RADIUS,
+                                Theme::COLOR_TILE_FOCUSED_BG);
+            gfx.drawRoundedRect(x, y, Theme::TILE_WIDTH, Theme::TILE_HEIGHT, Theme::TILE_RADIUS,
+                                Theme::COLOR_TILE_FOCUSED_BD, 2);
         } else {
-            gfx.fillRoundedRect(x, y, Theme::TILE_WIDTH, Theme::TILE_HEIGHT,
-                                Theme::TILE_RADIUS, Theme::COLOR_TILE_BG);
-            gfx.drawRoundedRect(x, y, Theme::TILE_WIDTH, Theme::TILE_HEIGHT,
-                                Theme::TILE_RADIUS, Theme::COLOR_TILE_BORDER, 1);
+            gfx.fillRoundedRect(x, y, Theme::TILE_WIDTH, Theme::TILE_HEIGHT, Theme::TILE_RADIUS,
+                                Theme::COLOR_TILE_BG);
+            gfx.drawRoundedRect(x, y, Theme::TILE_WIDTH, Theme::TILE_HEIGHT, Theme::TILE_RADIUS,
+                                Theme::COLOR_TILE_BORDER, 1);
         }
 
         // 24x24 Bitmap Icon
@@ -146,15 +146,16 @@ void GridLauncher::render(Graphics& gfx, const std::string& timeText) {
         gfx.drawIcon(item.icon, ic_x, ic_y, iconColor);
 
         // Label below icon
-        gfx.drawTextCentered(x, y + 43, Theme::TILE_WIDTH, item.title,
-                             Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
+        gfx.drawTextCentered(x, y + 43, Theme::TILE_WIDTH, item.title, Theme::COLOR_TEXT_PRIMARY,
+                             FontSize::SMALL);
 
         // Notification Badge bubble (top-right of tile)
         if (item.badgeCount > 0) {
             int badge_x = x + Theme::TILE_WIDTH - 12;
             int badge_y = y + 4;
             gfx.fillCircle(badge_x, badge_y + 4, 5, 0xE53935); // Crimson red badge
-            gfx.drawText(badge_x - 2, badge_y, std::to_string(item.badgeCount), 0xFFFFFF, FontSize::SMALL);
+            gfx.drawText(badge_x - 2, badge_y, std::to_string(item.badgeCount), 0xFFFFFF,
+                         FontSize::SMALL);
         }
     }
 

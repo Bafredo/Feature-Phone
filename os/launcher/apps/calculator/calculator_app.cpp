@@ -1,6 +1,8 @@
 #include "calculator_app.h"
 #include "graphics.h"
 #include "theme.h"
+#include <cmath>
+#include <iomanip>
 #include <sstream>
 
 CalculatorApp::CalculatorApp() = default;
@@ -10,6 +12,7 @@ void CalculatorApp::onLaunch() {
     operand1 = 0.0;
     opChar = 0;
     clearOnNextDigit = true;
+    hasError = false;
 }
 
 void CalculatorApp::onClose() {
@@ -17,8 +20,15 @@ void CalculatorApp::onClose() {
 }
 
 bool CalculatorApp::onKeyEvent(PhoneKey key, bool isPressed) {
-    if (!isPressed) return false;
+    if (!isPressed)
+        return false;
 
+    if (hasError) {
+        if (key >= PhoneKey::NUM_0 && key <= PhoneKey::NUM_9)
+            onLaunch();
+        else if (key != PhoneKey::KEY_STAR)
+            return false;
+    }
     if (key >= PhoneKey::NUM_0 && key <= PhoneKey::NUM_9) {
         int d = static_cast<int>(key) - static_cast<int>(PhoneKey::NUM_0);
         if (clearOnNextDigit || displayStr == "0") {
@@ -54,17 +64,30 @@ bool CalculatorApp::onKeyEvent(PhoneKey key, bool isPressed) {
         if (opChar != 0) {
             double operand2 = std::stod(displayStr);
             double result = 0.0;
-            if (opChar == '+') result = operand1 + operand2;
-            else if (opChar == '-') result = operand1 - operand2;
-            else if (opChar == '*') result = operand1 * operand2;
-            else if (opChar == '/') result = (operand2 != 0.0) ? (operand1 / operand2) : 0.0;
+            if (opChar == '+')
+                result = operand1 + operand2;
+            else if (opChar == '-')
+                result = operand1 - operand2;
+            else if (opChar == '*')
+                result = operand1 * operand2;
+            else if (opChar == '/') {
+                if (operand2 == 0) {
+                    displayStr = "Divide by zero";
+                    hasError = true;
+                    opChar = 0;
+                    return true;
+                }
+                result = operand1 / operand2;
+            }
+            if (!std::isfinite(result)) {
+                displayStr = "Overflow";
+                hasError = true;
+                opChar = 0;
+                return true;
+            }
 
             std::ostringstream oss;
-            if (result == static_cast<long long>(result)) {
-                oss << static_cast<long long>(result);
-            } else {
-                oss << result;
-            }
+            oss << std::setprecision(9) << result;
             displayStr = oss.str();
             opChar = 0;
             clearOnNextDigit = true;
@@ -72,6 +95,7 @@ bool CalculatorApp::onKeyEvent(PhoneKey key, bool isPressed) {
         return true;
     } else if (key == PhoneKey::KEY_STAR) {
         // Clear
+        hasError = false;
         displayStr = "0";
         opChar = 0;
         clearOnNextDigit = true;
@@ -81,7 +105,7 @@ bool CalculatorApp::onKeyEvent(PhoneKey key, bool isPressed) {
     return false;
 }
 
-void CalculatorApp::render(Graphics& gfx) {
+void CalculatorApp::render(Graphics &gfx) {
     int appTop = Theme::STATUS_BAR_HEIGHT;
     int appHeight = Theme::SCREEN_HEIGHT - Theme::STATUS_BAR_HEIGHT - Theme::SOFTKEY_BAR_HEIGHT;
 
@@ -100,16 +124,24 @@ void CalculatorApp::render(Graphics& gfx) {
     gfx.fillRoundedRect(12, lcdY, Theme::SCREEN_WIDTH - 24, 48, 6, 0x141414);
     gfx.drawRoundedRect(12, lcdY, Theme::SCREEN_WIDTH - 24, 48, 6, 0x333333, 1);
 
-    int textW = gfx.getTextWidth(displayStr, FontSize::LARGE);
-    gfx.drawText(Theme::SCREEN_WIDTH - 24 - textW, lcdY + 12, displayStr, Theme::COLOR_TEXT_PRIMARY, FontSize::LARGE);
+    int textW = gfx.getTextWidth(displayStr, FontSize::MEDIUM);
+    gfx.drawText(Theme::SCREEN_WIDTH - 24 - textW, lcdY + 12, displayStr, Theme::COLOR_TEXT_PRIMARY,
+                 FontSize::MEDIUM);
 
     // D-Pad Operator hints
     int hintY = appTop + 105;
-    gfx.drawTextCentered(0, hintY, Theme::SCREEN_WIDTH, "D-Pad Operators:", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-    gfx.drawTextCentered(0, hintY + 20, Theme::SCREEN_WIDTH, "▲ : Add (+)", Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
-    gfx.drawTextCentered(0, hintY + 38, Theme::SCREEN_WIDTH, "▼ : Subtract (-)", Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
-    gfx.drawTextCentered(0, hintY + 56, Theme::SCREEN_WIDTH, "► : Multiply (x)", Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
-    gfx.drawTextCentered(0, hintY + 74, Theme::SCREEN_WIDTH, "◄ : Divide (/)", Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
-    gfx.drawTextCentered(0, hintY + 98, Theme::SCREEN_WIDTH, "OK / Left Softkey : Equals (=)", 0x50DC78, FontSize::SMALL);
-    gfx.drawTextCentered(0, hintY + 116, Theme::SCREEN_WIDTH, "* Key : Clear", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
+    gfx.drawTextCentered(0, hintY, Theme::SCREEN_WIDTH,
+                         "D-Pad Operators:", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
+    gfx.drawTextCentered(0, hintY + 20, Theme::SCREEN_WIDTH, "Up: Add (+)",
+                         Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
+    gfx.drawTextCentered(0, hintY + 38, Theme::SCREEN_WIDTH, "Down: Subtract (-)",
+                         Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
+    gfx.drawTextCentered(0, hintY + 56, Theme::SCREEN_WIDTH, "Right: Multiply (x)",
+                         Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
+    gfx.drawTextCentered(0, hintY + 74, Theme::SCREEN_WIDTH, "Left: Divide (/)",
+                         Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
+    gfx.drawTextCentered(0, hintY + 98, Theme::SCREEN_WIDTH, "OK / Left Softkey : Equals (=)",
+                         0x50DC78, FontSize::SMALL);
+    gfx.drawTextCentered(0, hintY + 116, Theme::SCREEN_WIDTH, "* Key : Clear",
+                         Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
 }

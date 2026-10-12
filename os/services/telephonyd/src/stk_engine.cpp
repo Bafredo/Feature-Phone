@@ -1,87 +1,116 @@
 #include "stk_engine.h"
+#include "../../../common/sms_codec.h"
 #include <sstream>
-#include <iostream>
-#include <iomanip>
-
-bool StkEngine::parseProactiveCommand(const std::string& indication, StkPrompt& outPrompt) {
-    // Indication format: +STKPCI: <type>,... or +STKPCI: <pdu>
-    // For test simulation, we handle parsed strings:
-    // +STKPCI: STK_GET_INPUT_PIN,"M-Pesa","Enter M-Pesa PIN:"
-    // +STKPCI: STK_DISPLAY_TEXT,"M-Pesa","Confirmed. KES 500 sent."
-    // +STKPCI: STK_SELECT_ITEM,"Safaricom","1. M-Pesa|2. M-Shwari|3. My Account"
-
-    size_t colon = indication.find(':');
-    if (colon == std::string::npos) return false;
-
-    std::string payload = indication.substr(colon + 1);
-    // Trim leading whitespace
-    while (!payload.empty() && payload[0] == ' ') payload.erase(0, 1);
-
-    if (payload.find("STK_GET_INPUT_PIN") != std::string::npos || payload.find("GET_INPUT") != std::string::npos) {
-        outPrompt.type = StkCommandType::GET_INPUT;
-        outPrompt.isPin = true;
-        outPrompt.title = "M-Pesa PIN";
-        outPrompt.text = "Enter M-Pesa PIN:";
-        outPrompt.minLength = 4;
-        outPrompt.maxLength = 6;
-
-        // Extract custom quotes if present
-        size_t q1 = payload.find('"');
-        if (q1 != std::string::npos) {
-            size_t q2 = payload.find('"', q1 + 1);
-            if (q2 != std::string::npos) {
-                outPrompt.title = payload.substr(q1 + 1, q2 - q1 - 1);
-                size_t q3 = payload.find('"', q2 + 1);
-                if (q3 != std::string::npos) {
-                    size_t q4 = payload.find('"', q3 + 1);
-                    if (q4 != std::string::npos) {
-                        outPrompt.text = payload.substr(q3 + 1, q4 - q3 - 1);
-                    }
-                }
-            }
-        }
-        return true;
-    } else if (payload.find("STK_DISPLAY_TEXT") != std::string::npos || payload.find("DISPLAY_TEXT") != std::string::npos) {
-        outPrompt.type = StkCommandType::DISPLAY_TEXT;
-        outPrompt.title = "Carrier Alert";
-        outPrompt.text = "Transaction completed successfully.";
-        size_t q1 = payload.find('"');
-        if (q1 != std::string::npos) {
-            size_t q2 = payload.find('"', q1 + 1);
-            if (q2 != std::string::npos) {
-                outPrompt.title = payload.substr(q1 + 1, q2 - q1 - 1);
-                size_t q3 = payload.find('"', q2 + 1);
-                if (q3 != std::string::npos) {
-                    size_t q4 = payload.find('"', q3 + 1);
-                    if (q4 != std::string::npos) {
-                        outPrompt.text = payload.substr(q3 + 1, q4 - q3 - 1);
-                    }
-                }
-            }
-        }
-        return true;
-    } else if (payload.find("STK_SELECT_ITEM") != std::string::npos || payload.find("SELECT_ITEM") != std::string::npos) {
-        outPrompt.type = StkCommandType::SELECT_ITEM;
-        outPrompt.title = "SIM Toolkit";
-        outPrompt.menuItems = {"1. M-Pesa", "2. M-Shwari", "3. Balance", "4. My Account"};
-        return true;
+namespace {
+std::vector<std::string> fields(const std::string &text) {
+    std::vector<std::string> out;
+    std::string value;
+    bool quote = false;
+    for (char c : text) {
+        if (c == '"')
+            quote = !quote;
+        else if (c == ',' && !quote) {
+            out.push_back(value);
+            value.clear();
+        } else
+            value += c;
     }
-
-    // Default generic prompt
-    outPrompt.type = StkCommandType::DISPLAY_TEXT;
-    outPrompt.title = "SIM Toolkit";
-    outPrompt.text = payload;
-    return true;
+    out.push_back(value);
+    for (auto &s : out) {
+        size_t start = s.find_first_not_of(" \t");
+        s = start == std::string::npos ? "" : s.substr(start);
+        size_t end = s.find_last_not_of(" \t");
+        if (end != std::string::npos)
+            s.resize(end + 1);
+    }
+    return out;
 }
-
-std::string StkEngine::buildTerminalResponse(int commandNumber, bool success, const std::string& inputVal) {
-    // Generates AT+STKTR command
-    // Format: AT+STKTR=<cmd_num>,<res_code>[,"<text>"]
-    // 0 = Success, 1 = User terminated / back, 2 = Help requested
-    std::ostringstream oss;
-    oss << "AT+STKTR=" << commandNumber << "," << (success ? "0" : "1");
-    if (!inputVal.empty()) {
-        oss << ",\"" << inputVal << "\"";
+} // namespace
+std::string StkEngine::decodeAlpha(const std::string &text) {
+    if (text == "0" || text.empty())
+        return "";
+    auto bytes = phone::sms::unhex(text);
+    if (!bytes.empty() && bytes[0] == 0x80) {
+        bytes.erase(bytes.begin());
+        return phone::sms::decodeUcs(bytes);
     }
-    return oss.str();
+    if (!bytes.empty() && (bytes[0] == 0x81 || bytes[0] == 0x82))
+        throw std::runtime_error("compressed SIM alphabet unavailable");
+    return phone::sms::decodeGsm(bytes);
+}
+bool StkEngine::parseProactiveCommand(const std::string &indication, StkPrompt &out) {
+    out = {};
+    size_t colon = indication.find(':');
+    if (colon == std::string::npos)
+        return false;
+    auto f = fields(indication.substr(colon + 1));
+    if (f.empty())
+        return false;
+    if (f[0] == "2") {
+        out.type = StkCommandType::END;
+        return true;
+    }
+    if (f[0] != "0" || f.size() < 2)
+        return false;
+    auto command = f[1];
+    try {
+        if ((command == "DISPLAY TEXT" || command == "GET INPUT" || command == "GET INKEY") &&
+            f.size() >= 4) {
+            size_t used = 0;
+            int qualifier = std::stoi(f[2], &used, 16);
+            if (used != f[2].size())
+                return false;
+            out.text = phone::sms::decodeTextString(f[3]);
+            if (command == "DISPLAY TEXT")
+                out.type = StkCommandType::DISPLAY_TEXT;
+            else {
+                out.type = StkCommandType::GET_INPUT;
+                out.isPin = command == "GET INPUT" && (qualifier & 4);
+                out.numeric = !(qualifier & 1);
+                if (command == "GET INKEY") {
+                    if (qualifier & 4)
+                        return false;
+                    out.minLength = out.maxLength = 1;
+                } else {
+                    if (f.size() < 6)
+                        return false;
+                    out.minLength = std::stoi(f[4]);
+                    out.maxLength = std::stoi(f[5]);
+                    if (out.minLength < 0 || out.maxLength < out.minLength || out.maxLength > 64)
+                        return false;
+                }
+            }
+        } else if ((command == "SET UP MENU" || command == "SELECT ITEM") && f.size() >= 4) {
+            out.type = command == "SET UP MENU" ? StkCommandType::SET_UP_MENU
+                                                : StkCommandType::SELECT_ITEM;
+            out.total = std::stoi(f[2]);
+            if (out.total < 0 || out.total > 32)
+                return false;
+            out.title = decodeAlpha(f[3]);
+        } else if (command == "ITEM" && f.size() >= 5) {
+            out.type = StkCommandType::ITEM;
+            out.itemId = std::stoi(f[3]);
+            if (out.itemId < 1 || out.itemId > 255)
+                return false;
+            out.text = decodeAlpha(f[4]);
+        } else
+            return false;
+        return true;
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+std::string StkEngine::buildTerminalResponse(int, bool success, const std::string &input) {
+    std::string result = "AT+STKTRS=\"" + std::string(success ? "00" : "10") + "\"";
+    if (!input.empty()) {
+        std::vector<uint8_t> text{8};
+        for (auto c : phone::sms::codepoints(input)) {
+            if (c > 0xffff)
+                throw std::runtime_error("SIM input cannot contain emoji");
+            text.push_back(uint8_t(c >> 8));
+            text.push_back(uint8_t(c));
+        }
+        result += ",\"" + phone::sms::hex(text) + "\"";
+    }
+    return result;
 }

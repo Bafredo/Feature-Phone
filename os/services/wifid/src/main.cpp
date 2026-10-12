@@ -1,158 +1,110 @@
+#include "../../telephonyd/include/ipc_server.h"
 #include "wifi_manager.h"
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <sys/select.h>
-#include <unistd.h>
-#include <csignal>
-#include <iostream>
-#include <sstream>
-#include <thread>
 #include <atomic>
-#include <cstring>
-
-static std::atomic<bool> g_shutdown{false};
-
-void sigHandler(int) {
-    g_shutdown = true;
+#include <condition_variable>
+#include <csignal>
+#include <deque>
+#include <iostream>
+static volatile sig_atomic_t quit = 0;
+static void signalHandler(int) {
+    quit = 1;
 }
-
-static std::string extractField(const std::string& json, const std::string& field) {
-    std::string key = "\"" + field + "\"";
-    size_t kPos = json.find(key);
-    if (kPos == std::string::npos) return "";
-
-    size_t colon = json.find(':', kPos + key.length());
-    if (colon == std::string::npos) return "";
-
-    size_t start = json.find_first_not_of(" \t", colon + 1);
-    if (start == std::string::npos) return "";
-
-    if (json[start] == '"') {
-        size_t end = json.find('"', start + 1);
-        if (end != std::string::npos) {
-            return json.substr(start + 1, end - start - 1);
-        }
-    } else {
-        size_t end = json.find_first_of(",} \t\r\n", start);
-        return json.substr(start, end - start);
+int main(int argc, char **argv) {
+    bool mock = false;
+    auto path = phone::socketPath("wifid");
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--mock")
+            mock = true;
+        else if (a == "--socket" && i + 1 < argc)
+            path = argv[++i];
+        else
+            return 2;
     }
-    return "";
-}
-
-int main(int argc, char* argv[]) {
-    bool useMock = false;
-    std::string sockPath = "/tmp/wifid.sock";
-
-    for (int i = 1; i < argc; i++) {
-        std::string arg = argv[i];
-        if (arg == "--mock") {
-            useMock = true;
-        } else if (arg == "--socket" && i + 1 < argc) {
-            sockPath = argv[++i];
-        }
-    }
-
-    std::signal(SIGINT, sigHandler);
-    std::signal(SIGTERM, sigHandler);
-
-    std::cout << "========================================================\n"
-              << "  wifid: Wi-Fi Station & AP Hotspot Daemon\n"
-              << "========================================================\n";
-
-    WifiManager manager(useMock);
+    signal(SIGINT, signalHandler);
+    signal(SIGTERM, signalHandler);
+    WifiManager manager(mock);
     if (!manager.init()) {
-        std::cerr << "[wifid] Initialization failed.\n";
+        std::cerr << manager.error << '\n';
         return 1;
     }
-
-    unlink(sockPath.c_str());
-    int serverFd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (serverFd < 0) {
-        std::cerr << "[wifid] Socket creation error\n";
-        return 1;
-    }
-
-    struct sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-    strncpy(addr.sun_path, sockPath.c_str(), sizeof(addr.sun_path) - 1);
-
-    if (bind(serverFd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-        std::cerr << "[wifid] Bind failed\n";
-        close(serverFd);
-        return 1;
-    }
-
-    if (listen(serverFd, 5) < 0) {
-        std::cerr << "[wifid] Listen failed\n";
-        close(serverFd);
-        return 1;
-    }
-
-    std::cout << "[wifid] Listening on " << sockPath << std::endl;
-
-    while (!g_shutdown) {
-        fd_set fds;
-        FD_ZERO(&fds);
-        FD_SET(serverFd, &fds);
-        struct timeval tv{0, 200000}; // 200ms
-
-        int ret = select(serverFd + 1, &fds, nullptr, nullptr, &tv);
-        if (ret > 0 && FD_ISSET(serverFd, &fds)) {
-            int clientFd = accept(serverFd, nullptr, nullptr);
-            if (clientFd >= 0) {
-                char buf[512] = {0};
-                ssize_t n = read(clientFd, buf, sizeof(buf) - 1);
-                if (n > 0) {
-                    std::string req(buf);
-                    std::string action = extractField(req, "action");
-                    std::string resp;
-
-                    if (action == "get_status") {
-                        int m = static_cast<int>(manager.getMode());
-                        std::string modeStr = (m == 1) ? "sta" : ((m == 2) ? "ap" : "off");
-                        std::ostringstream oss;
-                        oss << "{\"mode\":\"" << modeStr
-                            << "\",\"ssid\":\"" << manager.getConnectedSsid()
-                            << "\",\"ip\":\"" << manager.getIpAddress() << "\"}\n";
-                        resp = oss.str();
-                    } else if (action == "scan") {
-                        auto nets = manager.scanNetworks();
-                        std::ostringstream oss;
-                        oss << "{\"networks\":[";
-                        for (size_t i = 0; i < nets.size(); i++) {
-                            if (i > 0) oss << ",";
-                            oss << "{\"ssid\":\"" << nets[i].ssid
-                                << "\",\"signal\":" << nets[i].signalDbm
-                                << ",\"connected\":" << (nets[i].connected ? "true" : "false") << "}";
-                        }
-                        oss << "]}\n";
-                        resp = oss.str();
-                    } else if (action == "set_mode") {
-                        std::string modeVal = extractField(req, "mode");
-                        WifiMode target = WifiMode::OFF;
-                        if (modeVal == "sta") target = WifiMode::STATION;
-                        else if (modeVal == "ap") target = WifiMode::AP;
-                        manager.setMode(target);
-                        resp = "{\"status\":\"ok\"}\n";
-                    } else if (action == "connect") {
-                        std::string ssid = extractField(req, "ssid");
-                        std::string psk = extractField(req, "psk");
-                        manager.connectNetwork(ssid, psk);
-                        resp = "{\"status\":\"connected\"}\n";
-                    }
-
-                    if (!resp.empty()) {
-                        ssize_t w = write(clientFd, resp.c_str(), resp.length());
-                        (void)w;
-                    }
-                }
-                close(clientFd);
-            }
+    IpcServer server(path);
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<std::pair<std::string, int>> queue;
+    server.setActionHandler([&](const std::string &text, int fd) {
+        std::lock_guard<std::mutex> l(mutex);
+        if (queue.size() < 64) {
+            queue.emplace_back(text, fd);
+            cv.notify_one();
+        } else {
+            auto e = phone::event("result");
+            e["ok"] = false;
+            e["error"] = "Service busy";
+            server.sendTo(fd, e.dump());
         }
+    });
+    if (!server.start())
+        return 1;
+    while (!quit) {
+        std::pair<std::string, int> work;
+        {
+            std::unique_lock<std::mutex> l(mutex);
+            cv.wait_for(l, std::chrono::milliseconds(100), [&] { return !queue.empty(); });
+            if (queue.empty())
+                continue;
+            work = queue.front();
+            queue.pop_front();
+        }
+        auto result = phone::event("result");
+        result["ok"] = false;
+        try {
+            auto req = phone::Json::parse(work.first, 16384);
+            if (req.type != phone::Json::Object || req.at("version").integer() != 1 ||
+                req.at("id").type != phone::Json::String || req.at("id").str().size() > 96)
+                throw std::runtime_error("Invalid protocol");
+            result["id"] = req.at("id");
+            auto action = req.at("action").str();
+            result["action"] = action;
+            bool ok = true;
+            if (action == "get_status") {
+                manager.refresh();
+            } else if (action == "scan") {
+                auto list = phone::Json::list();
+                for (const auto &net : manager.scanNetworks()) {
+                    auto n = phone::Json::obj();
+                    n["ssid"] = net.ssid;
+                    n["signal"] = net.signalDbm;
+                    n["connected"] = net.connected;
+                    list.array.push_back(n);
+                }
+                result["networks"] = list;
+                ok = manager.error.empty();
+            } else if (action == "set_mode") {
+                auto m = req.at("mode").str();
+                if (m != "off" && m != "sta" && m != "ap")
+                    throw std::runtime_error("Invalid mode");
+                ok = manager.setMode(m == "sta"  ? WifiMode::STATION
+                                     : m == "ap" ? WifiMode::AP
+                                                 : WifiMode::OFF);
+            } else if (action == "connect")
+                ok = manager.connectNetwork(req.at("ssid").str(), req.at("psk").str());
+            else
+                throw std::runtime_error("Unsupported action");
+            result["ok"] = ok;
+            result["error"] = manager.error;
+            result["simulation"] = mock;
+            result["mode"] = manager.getMode() == WifiMode::STATION ? "sta"
+                             : manager.getMode() == WifiMode::AP    ? "ap"
+                                                                    : "off";
+            result["ssid"] = manager.getConnectedSsid();
+            result["ip"] = manager.getIpAddress();
+            result["ap_password"] = manager.getApPassword();
+        } catch (const std::exception &e) {
+            result["error"] = e.what();
+        }
+        server.sendTo(work.second, result.dump());
     }
-
-    close(serverFd);
-    unlink(sockPath.c_str());
-    std::cout << "[wifid] Daemon shutdown cleanly.\n";
+    server.stop();
     return 0;
 }

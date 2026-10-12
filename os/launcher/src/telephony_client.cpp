@@ -1,196 +1,235 @@
 #include "telephony_client.h"
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <unistd.h>
-#include <iostream>
-#include <sstream>
-#include <cstring>
-
-TelephonyClient& TelephonyClient::getInstance() {
+#include <ctime>
+using phone::Json;
+TelephonyClient &TelephonyClient::getInstance() {
     static TelephonyClient instance;
     return instance;
 }
-
-TelephonyClient::TelephonyClient() = default;
-
 TelephonyClient::~TelephonyClient() {
     disconnect();
 }
-
-bool TelephonyClient::connect(const std::string& sockPath) {
+bool TelephonyClient::connect(const std::string &path) {
     disconnect();
-    socketPath = sockPath;
-
-    clientFd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (clientFd < 0) {
-        std::cerr << "[TelephonyClient] Failed to create socket" << std::endl;
-        return false;
-    }
-
-    struct sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-    strncpy(addr.sun_path, socketPath.c_str(), sizeof(addr.sun_path) - 1);
-
-    if (::connect(clientFd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-        std::cerr << "[TelephonyClient] Failed to connect to " << socketPath << std::endl;
-        close(clientFd);
-        clientFd = -1;
-        return false;
-    }
-
-    connected = true;
+    socketPath = path;
     running = true;
-    readerThread = std::thread(&TelephonyClient::readerLoop, this);
-    std::cout << "[TelephonyClient] Connected to daemon at " << socketPath << std::endl;
+    reader = std::thread(&TelephonyClient::readerLoop, this);
     return true;
 }
-
 void TelephonyClient::disconnect() {
-    if (!running) return;
     running = false;
+    {
+        std::lock_guard<std::mutex> l(ioMutex);
+        if (fd >= 0)
+            shutdown(fd, SHUT_RDWR);
+    }
+    if (reader.joinable())
+        reader.join();
     connected = false;
-
-    if (clientFd >= 0) {
-        shutdown(clientFd, SHUT_RDWR);
-        close(clientFd);
-        clientFd = -1;
-    }
-
-    if (readerThread.joinable()) {
-        readerThread.join();
-    }
 }
-
-bool TelephonyClient::sendAction(const std::string& json) {
-    if (!connected || clientFd < 0) return false;
-    std::lock_guard<std::mutex> lock(sendMutex);
-
-    std::string payload = json;
-    if (payload.empty() || payload.back() != '\n') {
-        payload.push_back('\n');
+void TelephonyClient::queue(Json e) {
+    std::lock_guard<std::mutex> l(queueMutex);
+    if (events.size() >= 256) {
+        events.clear();
+        auto warn = phone::event("service_error");
+        warn["message"] = "UI events overflowed; reconnecting";
+        events.push_back(warn);
+        std::lock_guard<std::mutex> io(ioMutex);
+        if (fd >= 0)
+            shutdown(fd, SHUT_RDWR);
     }
-
-    ssize_t ret = write(clientFd, payload.c_str(), payload.length());
-    return ret > 0;
+    events.push_back(std::move(e));
 }
-
-bool TelephonyClient::dial(const std::string& number) {
-    std::ostringstream oss;
-    oss << "{\"action\": \"dial\", \"number\": \"" << number << "\"}";
-    return sendAction(oss.str());
+bool TelephonyClient::sendAction(Json req) {
+    auto id = std::to_string(std::time(nullptr)) + ":" + std::to_string(getpid()) + ":" +
+              std::to_string(++sequence);
+    req["version"] = 1;
+    req["id"] = id;
+    auto action = req.at("action").str();
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(ioMutex);
+        if (fd >= 0 && connected) {
+            ok = phone::sendAll(fd, req.dump() + "\n", 50);
+            if (ok)
+                pending[id] = {action, phone::nowMs() + 35000};
+            else
+                shutdown(fd, SHUT_RDWR);
+        }
+    }
+    if (!ok) {
+        auto e = phone::event("result");
+        e["action"] = action;
+        e["id"] = id;
+        e["ok"] = false;
+        e["error"] = "service unavailable";
+        queue(e);
+    }
+    return ok;
 }
-
+static Json request(const std::string &action) {
+    auto j = Json::obj();
+    j["action"] = action;
+    return j;
+}
+bool TelephonyClient::dial(const std::string &n) {
+    auto j = request("dial");
+    j["number"] = n;
+    return sendAction(j);
+}
 bool TelephonyClient::answer() {
-    return sendAction("{\"action\": \"answer\"}");
+    return sendAction(request("answer"));
 }
-
 bool TelephonyClient::hangup() {
-    return sendAction("{\"action\": \"hangup\"}");
+    return sendAction(request("hangup"));
 }
-
-bool TelephonyClient::sendSms(const std::string& recipient, const std::string& text) {
-    std::ostringstream oss;
-    oss << "{\"action\": \"send_sms\", \"recipient\": \"" << recipient
-        << "\", \"text\": \"" << text << "\"}";
-    return sendAction(oss.str());
+bool TelephonyClient::sendSms(const std::string &n, const std::string &t) {
+    auto j = request("send_sms");
+    j["recipient"] = n;
+    j["text"] = t;
+    return sendAction(j);
 }
-
-bool TelephonyClient::sendUssd(const std::string& code) {
-    std::ostringstream oss;
-    oss << "{\"action\": \"send_ussd\", \"code\": \"" << code << "\"}";
-    return sendAction(oss.str());
+bool TelephonyClient::sendUssd(const std::string &code) {
+    auto j = request("send_ussd");
+    j["code"] = code;
+    return sendAction(j);
 }
-
-bool TelephonyClient::sendStkResponse(bool ok, const std::string& text) {
-    std::ostringstream oss;
-    oss << "{\"action\": \"stk_response\", \"status\": \"" << (ok ? "ok" : "cancel")
-        << "\", \"text\": \"" << text << "\"}";
-    return sendAction(oss.str());
+bool TelephonyClient::cancelUssd() {
+    return sendAction(request("cancel_ussd"));
 }
-
-static std::string extractField(const std::string& json, const std::string& field) {
-    std::string key = "\"" + field + "\"";
-    size_t kPos = json.find(key);
-    if (kPos == std::string::npos) return "";
-
-    size_t colon = json.find(':', kPos + key.length());
-    if (colon == std::string::npos) return "";
-
-    size_t start = json.find_first_not_of(" \t", colon + 1);
-    if (start == std::string::npos) return "";
-
-    if (json[start] == '"') {
-        size_t end = json.find('"', start + 1);
-        if (end != std::string::npos) {
-            return json.substr(start + 1, end - start - 1);
-        }
-    } else {
-        size_t end = json.find_first_of(",} \t\r\n", start);
-        return json.substr(start, end - start);
+bool TelephonyClient::sendStkResponse(bool ok, const std::string &text) {
+    auto j = request("stk_response");
+    j["session"] = stkSession;
+    j["status"] = ok ? "ok" : "cancel";
+    j["text"] = text;
+    return sendAction(j);
+}
+void TelephonyClient::pump() {
+    std::deque<Json> work;
+    {
+        std::lock_guard<std::mutex> lock(queueMutex);
+        work.swap(events);
     }
-    return "";
+    for (const auto &e : work)
+        dispatchEvent(e);
 }
-
-void TelephonyClient::dispatchEvent(const std::string& eventJson) {
-    std::string event = extractField(eventJson, "event");
-    if (event.empty()) return;
-
-    if (event == "incoming_call" && handlers.onIncomingCall) {
-        std::string num = extractField(eventJson, "number");
-        std::string name = extractField(eventJson, "name");
-        handlers.onIncomingCall(num, name);
-    } else if (event == "call_connected" && handlers.onCallConnected) {
-        std::string num = extractField(eventJson, "number");
-        handlers.onCallConnected(num);
-    } else if (event == "call_ended" && handlers.onCallEnded) {
-        std::string reason = extractField(eventJson, "reason");
-        handlers.onCallEnded(reason);
-    } else if (event == "sms_received" && handlers.onSmsReceived) {
-        std::string sender = extractField(eventJson, "sender");
-        std::string text = extractField(eventJson, "text");
-        std::string flashStr = extractField(eventJson, "flash");
-        handlers.onSmsReceived(sender, text, flashStr == "true");
-    } else if (event == "ussd_response" && handlers.onUssdResponse) {
-        std::string msg = extractField(eventJson, "message");
-        std::string sessStr = extractField(eventJson, "session_active");
-        handlers.onUssdResponse(msg, sessStr == "true");
-    } else if (event == "stk_prompt" && handlers.onStkPrompt) {
-        std::string cmd = extractField(eventJson, "cmd");
-        std::string title = extractField(eventJson, "title");
-        std::string text = extractField(eventJson, "text");
-        std::string pinStr = extractField(eventJson, "is_pin");
-        handlers.onStkPrompt(cmd, title, text, pinStr == "true");
-    } else if (event == "signal_update" && handlers.onSignalUpdate) {
-        std::string barsStr = extractField(eventJson, "bars");
-        std::string csqStr = extractField(eventJson, "csq");
-        std::string carrier = extractField(eventJson, "carrier");
-        int bars = barsStr.empty() ? 0 : std::stoi(barsStr);
-        int csq = csqStr.empty() ? 0 : std::stoi(csqStr);
-        handlers.onSignalUpdate(bars, csq, carrier);
-    }
+void TelephonyClient::dispatchEvent(const Json &j) {
+    auto name = j.at("event").str();
+    if (name == "stk_prompt")
+        stkSession = j.at("session").str();
+    if (name == "stk_end")
+        stkSession.clear();
+    if (name == "incoming_call" && handlers.onIncomingCall)
+        handlers.onIncomingCall(j.at("number").str(), j.at("name").str());
+    else if (name == "call_connected" && handlers.onCallConnected)
+        handlers.onCallConnected(j.at("number").str());
+    else if (name == "call_ended" && handlers.onCallEnded)
+        handlers.onCallEnded(j.at("reason").str());
+    else if (name == "sms_received" && handlers.onSmsReceived)
+        handlers.onSmsReceived(j.at("sender").str(), j.at("text").str(), j.at("flash").flag());
+    else if (name == "ussd_response" && handlers.onUssdResponse)
+        handlers.onUssdResponse(j.at("message").str(), j.at("session_active").flag());
+    else if (name == "stk_prompt" && handlers.onStkPrompt)
+        handlers.onStkPrompt(j.at("cmd").str(), j.at("title").str(), j.at("text").str(),
+                             j.at("is_pin").flag());
+    if ((name == "state" || name == "signal_update") && handlers.onSignalUpdate)
+        handlers.onSignalUpdate(int(j.at("bars").integer()), int(j.at("csq").integer()),
+                                j.at("carrier").str("No service"));
+    if (handlers.onEvent)
+        handlers.onEvent(j);
 }
-
 void TelephonyClient::readerLoop() {
+    int retry = 100;
     std::string buffer;
-    char chunk[256];
-
-    while (running && connected) {
-        ssize_t bytes = read(clientFd, chunk, sizeof(chunk));
-        if (bytes <= 0) {
-            connected = false;
-            break;
+    while (running) {
+        if (!connected) {
+            int next = phone::connectSocket(socketPath, 100);
+            if (next < 0) {
+                for (int t = 0; running && t < retry; t += 50)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                retry = std::min(retry * 2, 2000);
+                continue;
+            }
+            {
+                std::lock_guard<std::mutex> lock(ioMutex);
+                fd = next;
+                connected = true;
+            }
+            buffer.clear();
+            retry = 100;
+            auto e = phone::event("service_connected");
+            queue(e);
+            sendAction(request("get_state"));
         }
-
-        buffer.append(chunk, bytes);
-        size_t newlinePos;
-        while ((newlinePos = buffer.find('\n')) != std::string::npos) {
-            std::string line = buffer.substr(0, newlinePos);
-            buffer.erase(0, newlinePos + 1);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-
-            if (!line.empty()) {
-                dispatchEvent(line);
+        int active;
+        {
+            std::lock_guard<std::mutex> lock(ioMutex);
+            active = fd;
+        }
+        pollfd p{active, POLLIN, 0};
+        int result = poll(&p, 1, 100);
+        bool failed = result < 0 && errno != EINTR;
+        if (result > 0 && (p.revents & POLLIN)) {
+            char data[4096];
+            auto n = recv(active, data, sizeof(data), MSG_DONTWAIT);
+            if (n > 0) {
+                buffer.append(data, size_t(n));
+                if (buffer.size() > 16384)
+                    failed = true;
+                size_t pos;
+                while (!failed && (pos = buffer.find('\n')) != std::string::npos) {
+                    auto line = buffer.substr(0, pos);
+                    buffer.erase(0, pos + 1);
+                    try {
+                        auto e = Json::parse(line, 16384);
+                        if (e.at("version").integer() != 1)
+                            throw std::runtime_error("protocol version");
+                        if (e.at("event").str() == "result") {
+                            std::lock_guard<std::mutex> l(ioMutex);
+                            pending.erase(e.at("id").str());
+                        }
+                        queue(std::move(e));
+                    } catch (const std::exception &) {
+                        failed = true;
+                    }
+                }
+            } else if (n == 0 || (errno != EAGAIN && errno != EINTR))
+                failed = true;
+        }
+        if (result > 0 && (p.revents & (POLLHUP | POLLERR | POLLNVAL)))
+            failed = true;
+        std::vector<Json> expired;
+        {
+            std::lock_guard<std::mutex> l(ioMutex);
+            for (auto it = pending.begin(); it != pending.end();) {
+                if (failed || phone::nowMs() >= it->second.deadline) {
+                    auto e = phone::event("result");
+                    e["id"] = it->first;
+                    e["action"] = it->second.action;
+                    e["ok"] = false;
+                    e["status"] = "unknown";
+                    e["error"] = "result unknown; check status before retrying";
+                    expired.push_back(e);
+                    it = pending.erase(it);
+                } else
+                    ++it;
+            }
+            if (failed && fd >= 0) {
+                close(fd);
+                fd = -1;
+                connected = false;
             }
         }
+        for (auto &e : expired)
+            queue(e);
+        if (failed) {
+            auto e = phone::event("service_disconnected");
+            queue(e);
+        }
     }
+    std::lock_guard<std::mutex> lock(ioMutex);
+    if (fd >= 0) {
+        close(fd);
+        fd = -1;
+    }
+    pending.clear();
 }

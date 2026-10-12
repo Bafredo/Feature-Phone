@@ -1,32 +1,31 @@
 #pragma once
 #include "app.h"
-#include <string>
-#include <vector>
-
-struct AlarmItem {
-    int hour;
-    int minute;
-    std::string label;
-    bool enabled;
-};
-
+#include "data_store.h"
 class AlarmsApp : public App {
-public:
+  public:
     AlarmsApp();
-
-    const char* getId() const override { return "alarms"; }
-    const char* getTitle() const override { return "Alarms"; }
-
+    const char *getId() const override {
+        return "alarms";
+    }
+    const char *getTitle() const override {
+        return "Alarms";
+    }
     void onLaunch() override;
-    void onClose() override;
-    void render(Graphics& gfx) override;
-    bool onKeyEvent(PhoneKey key, bool isPressed) override;
+    void onClose() override {};
+    void render(Graphics &) override;
+    bool onKeyEvent(PhoneKey, bool) override;
+    const char *getLeftSoftkeyLabel() const override {
+        return deleting ? "Delete" : alarms.array.empty() ? "New" : "Toggle";
+    }
+    const char *getRightSoftkeyLabel() const override {
+        return deleting ? "Cancel" : "Back";
+    }
 
-    const char* getLeftSoftkeyLabel() const override { return "Toggle"; }
-    const char* getRightSoftkeyLabel() const override { return "Back"; }
-
-private:
-    std::vector<AlarmItem> alarms;
-    int selectedAlarmIndex{0};
-    int timeEditField{0}; // 0 = hour, 1 = minute
+  private:
+    bool save();
+    void add();
+    phone::Json alarms = phone::Json::list();
+    int selected = 0, field = 0;
+    bool deleting = false;
+    std::string status;
 };

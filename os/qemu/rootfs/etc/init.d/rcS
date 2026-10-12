@@ -1,0 +1,30 @@
+#!/bin/sh
+echo "========================================================"
+echo "  FeaturePhone OS (Pure Black Edition) - ARMv6 Linux    "
+echo "  Target: Raspberry Pi Zero W (QEMU / Hardware)         "
+echo "========================================================"
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t tmpfs -o mode=1777,size=8m tmpfs /tmp
+mount -t tmpfs -o mode=0755,size=4m tmpfs /run
+mkdir -p /run/lock /run/log
+mount /data || echo "Data partition unavailable: user data will not be saved" >&2
+[ ! -d /data ] || chmod 700 /data 2>/dev/null || true
+
+for script in /etc/init.d/S[0-9][0-9]*; do
+    if [ -x "$script" ]; then
+        "$script" start
+    fi
+done
+
+if grep -q "featurephone.test=1" /proc/cmdline 2>/dev/null; then
+    (
+        sleep 2
+        for k in r r r d d d l l l u u u r d l u r r r; do
+            printf "%s" "$k" > /run/phone_input 2>/dev/null || true
+            sleep 0.1
+        done
+    ) &
+fi

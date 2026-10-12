@@ -1,33 +1,17 @@
 #pragma once
+#include "../../../common/json.h"
 #include <string>
 #include <vector>
-
-enum class StkCommandType {
-    DISPLAY_TEXT,
-    GET_INPUT,
-    SELECT_ITEM,
-    SET_UP_MENU,
-    UNKNOWN
-};
-
+enum class StkCommandType { DISPLAY_TEXT, GET_INPUT, SELECT_ITEM, SET_UP_MENU, ITEM, END, UNKNOWN };
 struct StkPrompt {
-    StkCommandType type{StkCommandType::UNKNOWN};
-    int commandNumber{1};
-    std::string title{"SIM Toolkit"};
-    std::string text;
-    bool isPin{false};
-    int minLength{0};
-    int maxLength{16};
-    std::vector<std::string> menuItems;
+    StkCommandType type = StkCommandType::UNKNOWN;
+    std::string title = "SIM services", text;
+    bool isPin = false, numeric = true;
+    int minLength = 0, maxLength = 0, itemId = 0, total = 0;
 };
-
 class StkEngine {
-public:
-    StkEngine() = default;
-
-    // Parse proactive command indication from modem (+STKPCI: ...)
-    bool parseProactiveCommand(const std::string& indication, StkPrompt& outPrompt);
-
-    // Build terminal response command string (AT+STKTR=...)
-    std::string buildTerminalResponse(int commandNumber, bool success, const std::string& inputVal = "");
+  public:
+    bool parseProactiveCommand(const std::string &, StkPrompt &);
+    std::string buildTerminalResponse(int ignored, bool success, const std::string &input = "");
+    static std::string decodeAlpha(const std::string &);
 };

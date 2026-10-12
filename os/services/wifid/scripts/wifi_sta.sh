@@ -1,29 +1,14 @@
 #!/bin/sh
-# wifi_sta.sh - Switch wlan0 to Station (Client) mode
-set -e
-
-IFACE="wlan0"
-WPA_CONF="/etc/wpa_supplicant/wpa_supplicant.conf"
-
-echo "[wifid] Switching $IFACE to Station (STA) mode..."
-
-# Kill any running AP daemons
-killall hostapd 2>/dev/null || true
-killall dnsmasq 2>/dev/null || true
-
-# Bring down and clear IP
-ip addr flush dev "$IFACE" 2>/dev/null || true
+set -eu
+CONF_DIR=${1:-/data/wifi}
+IFACE=wlan0
+killall hostapd dnsmasq wpa_supplicant udhcpc 2>/dev/null || true
 ip link set "$IFACE" down
-
-# Bring up interface
+ip addr flush dev "$IFACE"
 ip link set "$IFACE" up
-
-# Start wpa_supplicant if not running
-if ! pgrep -x "wpa_supplicant" > /dev/null; then
-    wpa_supplicant -B -i "$IFACE" -c "$WPA_CONF"
+if [ ! -f "$CONF_DIR/wpa_supplicant.conf" ]; then
+    umask 077
+    printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=0\n' > "$CONF_DIR/wpa_supplicant.conf"
 fi
-
-# Request DHCP address via BusyBox udhcpc
-udhcpc -i "$IFACE" -b -q -p /var/run/udhcpc.pid
-
-echo "[wifid] Station mode active. Assigned IP: $(ip -4 addr show dev $IFACE | grep -oP '(?<=inet\s)\d+(\.\d+){3}')"
+wpa_supplicant -B -i "$IFACE" -c "$CONF_DIR/wpa_supplicant.conf" -P /run/wpa_supplicant.pid
+udhcpc -i "$IFACE" -b -p /run/udhcpc.pid

@@ -1,191 +1,169 @@
 #include "wifi_app.h"
-#include "graphics.h"
-#include "theme.h"
-#include <iostream>
-
-WifiApp::WifiApp() {
-    networks = {
-        {"ZeroPhone-HQ", -52, true},
-        {"Guest-WiFi",   -68, false},
-        {"Phone-Tether", -75, false},
-        {"Cafe-Free",    -88, false}
-    };
+#include "ui.h"
+using phone::Json;
+void WifiApp::request(const std::string &action) {
+    auto j = Json::obj();
+    j["action"] = action;
+    if (client.request(j))
+        busy = true;
+    else
+        status = "Request queue full";
 }
-
 void WifiApp::onLaunch() {
-    activeTab = WifiTab::STATION_CLIENT;
-    selectedNetworkIdx = 0;
+    active = true;
+    request("get_status");
+    nextRefresh = phone::nowMs() + 3000;
 }
-
-void WifiApp::onClose() {
-    selectedNetworkIdx = 0;
+const char *WifiApp::getLeftSoftkeyLabel() const {
+    return passwordEntry            ? "Connect"
+           : busy                   ? "Working"
+           : tab == 1               ? mode == "ap" ? "Stop AP" : "Start AP"
+           : networks.array.empty() ? "Scan"
+                                    : "Connect";
 }
-
-const char* WifiApp::getLeftSoftkeyLabel() const {
-    if (activeTab == WifiTab::STATION_CLIENT) {
-        if (!networks.empty() && networks[selectedNetworkIdx].connected) {
-            return "Disconnect";
+const char *WifiApp::getRightSoftkeyLabel() const {
+    return passwordEntry ? password.isEmpty() ? "Cancel" : "Clear" : "Back";
+}
+void WifiApp::process() {
+    for (const auto &e : client.pump()) {
+        busy = false;
+        simulation = e.at("simulation").flag();
+        if (e.at("mode").type == Json::String) {
+            mode = e.at("mode").str();
+            ssid = e.at("ssid").str();
+            ip = e.at("ip").str();
+            apPassword = e.at("ap_password").str();
         }
-        return "Connect";
-    } else {
-        return hotspotActive ? "Stop AP" : "Start AP";
+        if (e.at("networks").type == Json::Array) {
+            networks = e.at("networks");
+            selected = std::clamp(selected, 0, std::max(0, int(networks.array.size()) - 1));
+        }
+        status = e.at("ok").flag()
+                     ? ip.empty() ? mode == "sta" ? "Station ready; connect a network" : "Wi-Fi off"
+                                  : "Connected: " + ip
+                     : e.at("error").str("Operation failed");
+        if (e.at("ok").flag() && e.at("action").str() == "connect") {
+            passwordEntry = false;
+            password.clear();
+            status = ip.empty() ? "Connecting; waiting for address" : "Connected: " + ip;
+        }
     }
 }
-
-bool WifiApp::onKeyEvent(PhoneKey key, bool isPressed) {
-    if (!isPressed) return false;
-
-    // Carousel tab switching with Left/Right arrows
-    if (key == PhoneKey::NAV_RIGHT || key == PhoneKey::NAV_LEFT) {
-        activeTab = (activeTab == WifiTab::STATION_CLIENT) ? WifiTab::HOTSPOT_AP : WifiTab::STATION_CLIENT;
+void WifiApp::tick() {
+    process();
+    if (active && !busy && phone::nowMs() >= nextRefresh) {
+        request("get_status");
+        nextRefresh = phone::nowMs() + 3000;
+    }
+}
+bool WifiApp::onKeyEvent(PhoneKey k, bool pressed) {
+    if (!pressed)
+        return false;
+    process();
+    if (passwordEntry) {
+        if (busy)
+            return true;
+        if (k == PhoneKey::SOFTKEY_RIGHT) {
+            if (password.isEmpty())
+                passwordEntry = false;
+            else
+                password.backspace();
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER) {
+            password.commitPending();
+            auto j = Json::obj();
+            j["action"] = "connect";
+            j["ssid"] = networks.array[size_t(selected)].at("ssid");
+            j["psk"] = password.getText();
+            busy = client.request(j);
+            status = "Connecting...";
+            return true;
+        }
+        if (password.getDisplayText(false).size() < 63 && password.handleKey(k))
+            return true;
+        return k == PhoneKey::KEY_END ? false : true;
+    }
+    if (k == PhoneKey::NAV_LEFT || k == PhoneKey::NAV_RIGHT) {
+        tab = 1 - tab;
         return true;
     }
-
-    if (activeTab == WifiTab::STATION_CLIENT) {
-        if (key == PhoneKey::NAV_DOWN) {
-            if (selectedNetworkIdx + 1 < static_cast<int>(networks.size())) {
-                selectedNetworkIdx++;
-                return true;
-            }
-        } else if (key == PhoneKey::NAV_UP) {
-            if (selectedNetworkIdx > 0) {
-                selectedNetworkIdx--;
-                return true;
-            }
-        } else if (key == PhoneKey::NAV_CENTER || key == PhoneKey::SOFTKEY_LEFT) {
-            // Connect to selected network
-            for (size_t i = 0; i < networks.size(); i++) {
-                networks[i].connected = (static_cast<int>(i) == selectedNetworkIdx);
-            }
-            std::cout << "[WifiApp] Connected to network: " << networks[selectedNetworkIdx].ssid << std::endl;
-            return true;
-        }
-    } else if (activeTab == WifiTab::HOTSPOT_AP) {
-        if (key == PhoneKey::NAV_CENTER || key == PhoneKey::SOFTKEY_LEFT) {
-            hotspotActive = !hotspotActive;
-            std::cout << "[WifiApp] Hotspot toggled -> " << (hotspotActive ? "ACTIVE" : "INACTIVE") << std::endl;
-            return true;
-        }
+    if (k == PhoneKey::NAV_DOWN) {
+        selected = std::min(std::max(0, int(networks.array.size()) - 1), selected + 1);
+        return true;
     }
-
+    if (k == PhoneKey::NAV_UP) {
+        selected = std::max(0, selected - 1);
+        return true;
+    }
+    if (k == PhoneKey::KEY_HASH && !busy) {
+        request("scan");
+        return true;
+    }
+    if (k == PhoneKey::NUM_0 && !busy) {
+        auto j = Json::obj();
+        j["action"] = "set_mode";
+        j["mode"] = mode == "off" ? "sta" : "off";
+        busy = client.request(j);
+        return true;
+    }
+    if (k == PhoneKey::NAV_CENTER || k == PhoneKey::SOFTKEY_LEFT) {
+        if (busy)
+            return true;
+        if (tab == 1) {
+            auto j = Json::obj();
+            j["action"] = "set_mode";
+            j["mode"] = mode == "ap" ? "off" : "ap";
+            busy = client.request(j);
+            status = "Switching mode...";
+        } else if (networks.array.empty())
+            request("scan");
+        else {
+            password.clear();
+            passwordEntry = true;
+            status = "Empty password for open network";
+        }
+        return true;
+    }
     return false;
 }
-
-void WifiApp::render(Graphics& gfx) {
-    int appTop = Theme::STATUS_BAR_HEIGHT;
-    int appHeight = Theme::SCREEN_HEIGHT - Theme::STATUS_BAR_HEIGHT - Theme::SOFTKEY_BAR_HEIGHT;
-
-    gfx.fillRect(0, appTop, Theme::SCREEN_WIDTH, appHeight, Theme::COLOR_BG_CANVAS);
-
-    renderTabs(gfx, appTop);
-
-    int contentY = appTop + 26;
-    int contentH = appHeight - 26;
-
-    if (activeTab == WifiTab::STATION_CLIENT) {
-        renderStationMode(gfx, contentY, contentH);
+void WifiApp::render(Graphics &g) {
+    tick();
+    password.tick();
+    ui::header(g,
+               passwordEntry ? "Wi-Fi password"
+               : tab == 0    ? "Wi-Fi networks"
+                             : "Hotspot",
+               simulation ? "Simulation"
+               : tab == 0 ? "#: Scan  0: Power  Left/Right: Tab"
+                          : "Left/Right: Tab");
+    if (passwordEntry) {
+        g.drawTextEllipsis(12, 80, 216, networks.array[size_t(selected)].at("ssid").str(),
+                           ui::accent);
+        ui::card(g, 112, true, "Password",
+                 std::string(password.getDisplayText(false).size(), '*') + "_");
+        g.drawText(12, 180, std::string("Text mode: ") + password.getModeLabel(), ui::muted,
+                   FontSize::SMALL);
+    } else if (tab == 0) {
+        if (networks.array.empty())
+            g.drawTextWrapped(12, 90, 216, 90,
+                              "No scan results. Press 0 for station mode, then # to scan.",
+                              ui::muted);
+        int offset = std::max(0, selected - 3);
+        for (int i = offset; i < std::min(int(networks.array.size()), offset + 4); ++i) {
+            const auto &n = networks.array[size_t(i)];
+            ui::card(g, 76 + (i - offset) * 47, i == selected, n.at("ssid").str(),
+                     n.at("ssid").str() == ssid && !ip.empty()
+                         ? "Connected"
+                         : std::to_string(n.at("signal").integer()) + " dBm");
+        }
     } else {
-        renderHotspotMode(gfx, contentY, contentH);
-    }
-}
-
-void WifiApp::renderTabs(Graphics& gfx, int topY) {
-    const char* tabs[2] = {"Station (Client)", "Hotspot (AP)"};
-    int tabW = Theme::SCREEN_WIDTH / 2;
-
-    for (int i = 0; i < 2; i++) {
-        int tx = i * tabW;
-        bool isActive = (static_cast<int>(activeTab) == i);
-
-        uint32_t textColor = isActive ? Theme::COLOR_TEXT_PRIMARY : Theme::COLOR_TEXT_MUTED;
-        gfx.drawTextCentered(tx, topY + 6, tabW, tabs[i], textColor, FontSize::SMALL);
-
-        if (isActive) {
-            gfx.fillRect(tx + 12, topY + 22, tabW - 24, 2, Theme::COLOR_TEXT_PRIMARY);
+        ui::card(g, 88, false, "FeaturePhone-AP", mode == "ap" ? "Hotspot running" : "Hotspot off");
+        if (mode == "ap") {
+            g.drawText(12, 151, "Password:", ui::muted, FontSize::SMALL);
+            g.drawTextEllipsis(12, 170, 216, apPassword, ui::accent);
+            g.drawText(12, 210, "Address: " + ip, ui::muted, FontSize::SMALL);
         }
     }
-
-    gfx.drawLine(0, topY + 24, Theme::SCREEN_WIDTH, topY + 24, 0x1A1A1A);
-}
-
-void WifiApp::renderStationMode(Graphics& gfx, int topY, int /*height*/) {
-    // Current IP status box
-    int bannerY = topY + 6;
-    gfx.fillRoundedRect(10, bannerY, Theme::SCREEN_WIDTH - 20, 32, 4, 0x141414);
-    gfx.drawRoundedRect(10, bannerY, Theme::SCREEN_WIDTH - 20, 32, 4, 0x2A2A2A, 1);
-
-    gfx.drawText(18, bannerY + 6, "IP: " + connectedIp, 0x50DC78, FontSize::SMALL);
-    gfx.drawText(18, bannerY + 18, "Status: Online (wlan0)", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-
-    // Header label
-    gfx.drawText(12, bannerY + 40, "Available Networks", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-
-    // List of networks
-    int itemY = bannerY + 54;
-    for (size_t i = 0; i < networks.size(); i++) {
-        const auto& net = networks[i];
-        bool isSelected = (static_cast<int>(i) == selectedNetworkIdx);
-
-        uint32_t bg = isSelected ? 0x202020 : 0x121212;
-        uint32_t bd = isSelected ? 0xFFFFFF : 0x242424;
-
-        gfx.fillRoundedRect(10, itemY, Theme::SCREEN_WIDTH - 20, 36, 4, bg);
-        gfx.drawRoundedRect(10, itemY, Theme::SCREEN_WIDTH - 20, 36, 4, bd, isSelected ? 2 : 1);
-
-        // Network SSID
-        gfx.drawText(20, itemY + 6, net.ssid, Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-
-        // Connected tag or signal
-        if (net.connected) {
-            gfx.drawText(20, itemY + 22, "Connected", 0x50DC78, FontSize::SMALL);
-        } else {
-            std::string sigStr = std::to_string(net.signal) + " dBm";
-            gfx.drawText(20, itemY + 22, sigStr, Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-        }
-
-        // Signal icon bars on right
-        int sigX = Theme::SCREEN_WIDTH - 36;
-        int sigY = itemY + 14;
-        for (int b = 0; b < 3; b++) {
-            int bh = (b + 1) * 4;
-            gfx.fillRect(sigX + b * 4, sigY + (12 - bh), 3, bh, 0x50DC78);
-        }
-
-        itemY += 42;
-    }
-
-    int hintY = topY + 235;
-    gfx.drawTextCentered(0, hintY, Theme::SCREEN_WIDTH, "Press OK to Connect", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-}
-
-void WifiApp::renderHotspotMode(Graphics& gfx, int topY, int /*height*/) {
-    // Status Card
-    int cardY = topY + 16;
-    int cardW = Theme::SCREEN_WIDTH - 24;
-    gfx.fillRoundedRect(12, cardY, cardW, 190, 6, 0x141414);
-    gfx.drawRoundedRect(12, cardY, cardW, 190, 6, hotspotActive ? 0x50DC78 : 0x333333, hotspotActive ? 2 : 1);
-
-    // Hotspot status pill
-    int pillY = cardY + 14;
-    uint32_t pillBg = hotspotActive ? 0x2E7D32 : 0x262626;
-    uint32_t pillText = hotspotActive ? 0xFFFFFF : Theme::COLOR_TEXT_MUTED;
-    gfx.fillRoundedRect(24, pillY, cardW - 24, 22, 4, pillBg);
-    gfx.drawTextCentered(24, pillY + 5, cardW - 24, hotspotActive ? "AP ACTIVE / BROADCASTING" : "AP STOPPED", pillText, FontSize::SMALL);
-
-    // Hotspot Details
-    int detY = cardY + 50;
-    gfx.drawText(24, detY, "Hotspot SSID:", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-    gfx.drawText(24, detY + 14, "FeaturePhone-AP", Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-
-    gfx.drawText(24, detY + 36, "Password:", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-    gfx.drawText(24, detY + 50, "zerophone123", 0x50DC78, FontSize::MEDIUM);
-
-    gfx.drawText(24, detY + 72, "Gateway IP:", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-    gfx.drawText(24, detY + 86, "192.168.4.1", Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
-
-    gfx.drawText(24, detY + 104, "Direct SSH:", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-    gfx.drawText(24, detY + 118, "ssh root@192.168.4.1", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-
-    int hintY = topY + 235;
-    gfx.drawTextCentered(0, hintY, Theme::SCREEN_WIDTH, "Press OK to Toggle Hotspot", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
+    ui::message(g, status);
 }

@@ -1,312 +1,469 @@
 #include "interrupt_manager.h"
+#include "t9_engine.h"
 #include "telephony_client.h"
-#include "app_manager.h"
-#include "theme.h"
-#include <iostream>
-
-// ========================================================
-// 1. Incoming Call Interrupt View
-// ========================================================
-class IncomingCallView : public InterruptView {
-public:
-    IncomingCallView(const std::string& number, const std::string& name)
-        : number(number), name(name.empty() ? number : name) {}
-
-    InterruptType getType() const override { return InterruptType::INCOMING_CALL; }
-
-    const char* getLeftSoftkeyLabel() const override { return "Answer"; }
-    const char* getRightSoftkeyLabel() const override { return "Decline"; }
-
-    bool onKeyEvent(PhoneKey key, bool isPressed) override {
-        if (!isPressed) return false;
-
-        if (key == PhoneKey::KEY_CALL || key == PhoneKey::SOFTKEY_LEFT) {
-            std::cout << "[IncomingCall] Answering call from " << number << std::endl;
-            TelephonyClient::getInstance().answer();
-            InterruptManager::getInstance().dismissCurrentInterrupt();
-            // Launch Calls app in connected state
-            AppManager::getInstance().launchApp("calls");
-            return true;
-        } else if (key == PhoneKey::KEY_END || key == PhoneKey::SOFTKEY_RIGHT) {
-            std::cout << "[IncomingCall] Declining call from " << number << std::endl;
-            TelephonyClient::getInstance().hangup();
-            InterruptManager::getInstance().dismissCurrentInterrupt();
-            return true;
-        }
-        return false;
+#include "ui.h"
+#include <iomanip>
+#include <sstream>
+namespace {
+int priority(InterruptType t) {
+    switch (t) {
+    case InterruptType::INCOMING_CALL:
+        return 100;
+    case InterruptType::ACTIVE_CALL:
+        return 90;
+    case InterruptType::ALARM:
+        return 80;
+    case InterruptType::FLASH_SMS:
+        return 70;
+    case InterruptType::SIM_PIN:
+        return 60;
+    case InterruptType::STK_PROMPT:
+        return 50;
+    case InterruptType::USSD_DIALOG:
+        return 40;
     }
-
-    void render(Graphics& gfx) override {
-        // Modal Overlay covering the entire viewport
-        int appTop = Theme::STATUS_BAR_HEIGHT;
-        int appHeight = Theme::SCREEN_HEIGHT - Theme::STATUS_BAR_HEIGHT - Theme::SOFTKEY_BAR_HEIGHT;
-
-        gfx.fillRect(0, appTop, Theme::SCREEN_WIDTH, appHeight, Theme::COLOR_BG_CANVAS);
-
-        // Center card
-        int cardX = 14;
-        int cardY = appTop + 30;
-        int cardW = Theme::SCREEN_WIDTH - 28;
-        int cardH = appHeight - 60;
-
-        gfx.fillRoundedRect(cardX, cardY, cardW, cardH, 8, 0x141414);
-        gfx.drawRoundedRect(cardX, cardY, cardW, cardH, 8, 0x50DC78, 2);
-
-        // Header pill
-        gfx.fillRoundedRect(cardX + 24, cardY + 16, cardW - 48, 24, 4, 0x1E3A1E);
-        gfx.drawRoundedRect(cardX + 24, cardY + 16, cardW - 48, 24, 4, 0x50DC78, 1);
-        gfx.drawTextCentered(cardX, cardY + 22, cardW, "INCOMING CALL", 0x50DC78, FontSize::SMALL);
-
-        // Caller Name
-        gfx.drawTextCentered(cardX, cardY + 64, cardW, name, Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-
-        // Caller Number
-        if (name != number) {
-            gfx.drawTextCentered(cardX, cardY + 96, cardW, number, Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-        }
-
-        // Action instructions
-        gfx.drawTextCentered(cardX, cardY + 140, cardW, "Green Call: Answer", 0x50DC78, FontSize::SMALL);
-        gfx.drawTextCentered(cardX, cardY + 160, cardW, "Red End: Decline", 0xFF5555, FontSize::SMALL);
-    }
-
-private:
-    std::string number;
-    std::string name;
-};
-
-// ========================================================
-// 2. USSD Dialog Interrupt View
-// ========================================================
-class UssdDialogView : public InterruptView {
-public:
-    UssdDialogView(const std::string& message, bool sessionActive)
-        : message(message), sessionActive(sessionActive) {}
-
-    InterruptType getType() const override { return InterruptType::USSD_DIALOG; }
-
-    const char* getLeftSoftkeyLabel() const override {
-        return sessionActive ? "Reply" : "OK";
-    }
-    const char* getRightSoftkeyLabel() const override {
-        return sessionActive ? "Cancel" : "Dismiss";
-    }
-
-    bool onKeyEvent(PhoneKey key, bool isPressed) override {
-        if (!isPressed) return false;
-
-        if (key == PhoneKey::SOFTKEY_RIGHT || key == PhoneKey::KEY_END) {
-            InterruptManager::getInstance().dismissCurrentInterrupt();
-            return true;
-        }
-
-        if (sessionActive) {
-            if (key >= PhoneKey::NUM_0 && key <= PhoneKey::NUM_9) {
-                int digit = static_cast<int>(key) - static_cast<int>(PhoneKey::NUM_0);
-                replyText.push_back('0' + digit);
-                return true;
-            } else if (key == PhoneKey::NAV_CENTER || key == PhoneKey::SOFTKEY_LEFT) {
-                if (!replyText.empty()) {
-                    TelephonyClient::getInstance().sendUssd(replyText);
-                    InterruptManager::getInstance().dismissCurrentInterrupt();
-                    return true;
-                }
-            }
-        } else {
-            if (key == PhoneKey::NAV_CENTER || key == PhoneKey::SOFTKEY_LEFT) {
-                InterruptManager::getInstance().dismissCurrentInterrupt();
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void render(Graphics& gfx) override {
-        int appTop = Theme::STATUS_BAR_HEIGHT;
-        int appHeight = Theme::SCREEN_HEIGHT - Theme::STATUS_BAR_HEIGHT - Theme::SOFTKEY_BAR_HEIGHT;
-
-        // Dark modal box
-        int cardX = 12;
-        int cardY = appTop + 20;
-        int cardW = Theme::SCREEN_WIDTH - 24;
-        int cardH = appHeight - 40;
-
-        gfx.fillRoundedRect(cardX, cardY, cardW, cardH, 6, 0x141414);
-        gfx.drawRoundedRect(cardX, cardY, cardW, cardH, 6, 0xFFFFFF, 2);
-
-        // Title
-        gfx.drawText(cardX + 14, cardY + 12, "Carrier USSD", Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-        gfx.drawLine(cardX, cardY + 28, cardX + cardW, cardY + 28, 0x333333);
-
-        // Wrapped message text
-        int textY = cardY + 38;
-        size_t start = 0;
-        while (start < message.size() && textY < cardY + cardH - 50) {
-            std::string line = message.substr(start, 26);
-            gfx.drawText(cardX + 12, textY, line, Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-            textY += 15;
-            start += 26;
-        }
-
-        // Reply box if interactive session
-        if (sessionActive) {
-            int inputY = cardY + cardH - 36;
-            gfx.fillRoundedRect(cardX + 10, inputY, cardW - 20, 24, 4, 0x222222);
-            gfx.drawRoundedRect(cardX + 10, inputY, cardW - 20, 24, 4, 0x50DC78, 1);
-            std::string promptStr = replyText.empty() ? "Enter response..." : replyText + "_";
-            gfx.drawText(cardX + 18, inputY + 6, promptStr, Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
-        }
-    }
-
-private:
-    std::string message;
-    bool sessionActive;
-    std::string replyText;
-};
-
-// ========================================================
-// 3. STK Prompt Interrupt View (e.g. M-Pesa PIN)
-// ========================================================
-class StkPromptView : public InterruptView {
-public:
-    StkPromptView(const std::string& title, const std::string& promptText, bool isPin)
-        : title(title), promptText(promptText), isPin(isPin) {}
-
-    InterruptType getType() const override { return InterruptType::STK_PROMPT; }
-
-    const char* getLeftSoftkeyLabel() const override { return "Send"; }
-    const char* getRightSoftkeyLabel() const override { return "Cancel"; }
-
-    bool onKeyEvent(PhoneKey key, bool isPressed) override {
-        if (!isPressed) return false;
-
-        if (key == PhoneKey::SOFTKEY_RIGHT || key == PhoneKey::KEY_END) {
-            TelephonyClient::getInstance().sendStkResponse(false, "");
-            InterruptManager::getInstance().dismissCurrentInterrupt();
-            return true;
-        }
-
-        if (key >= PhoneKey::NUM_0 && key <= PhoneKey::NUM_9) {
-            int digit = static_cast<int>(key) - static_cast<int>(PhoneKey::NUM_0);
-            if (inputText.size() < 8) {
-                inputText.push_back('0' + digit);
-            }
-            return true;
-        }
-
-        if (key == PhoneKey::NAV_CENTER || key == PhoneKey::SOFTKEY_LEFT) {
-            if (!inputText.empty()) {
-                TelephonyClient::getInstance().sendStkResponse(true, inputText);
-                InterruptManager::getInstance().dismissCurrentInterrupt();
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void render(Graphics& gfx) override {
-        int appTop = Theme::STATUS_BAR_HEIGHT;
-        int appHeight = Theme::SCREEN_HEIGHT - Theme::STATUS_BAR_HEIGHT - Theme::SOFTKEY_BAR_HEIGHT;
-
-        int cardX = 14;
-        int cardY = appTop + 24;
-        int cardW = Theme::SCREEN_WIDTH - 28;
-        int cardH = appHeight - 48;
-
-        gfx.fillRoundedRect(cardX, cardY, cardW, cardH, 6, 0x141414);
-        gfx.drawRoundedRect(cardX, cardY, cardW, cardH, 6, 0x50DC78, 2);
-
-        // Header Title
-        gfx.fillRoundedRect(cardX + 16, cardY + 12, cardW - 32, 22, 4, 0x2E7D32);
-        gfx.drawTextCentered(cardX, cardY + 17, cardW, title, 0xFFFFFF, FontSize::SMALL);
-
-        // Prompt text
-        gfx.drawTextCentered(cardX, cardY + 54, cardW, promptText, Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-
-        // PIN / Input Box
-        int boxY = cardY + 90;
-        int boxW = cardW - 32;
-        gfx.fillRoundedRect(cardX + 16, boxY, boxW, 40, 4, 0x222222);
-        gfx.drawRoundedRect(cardX + 16, boxY, boxW, 40, 4, 0x50DC78, 1);
-
-        if (isPin) {
-            std::string masked;
-            for (size_t i = 0; i < inputText.size(); i++) {
-                masked += "* ";
-            }
-            if (masked.empty()) masked = "- - - -";
-            gfx.drawTextCentered(cardX + 16, boxY + 14, boxW, masked, 0x50DC78, FontSize::MEDIUM);
-        } else {
-            std::string display = inputText.empty() ? "Enter text..." : inputText;
-            gfx.drawTextCentered(cardX + 16, boxY + 14, boxW, display, Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-        }
-
-        gfx.drawTextCentered(cardX, cardY + cardH - 32, cardW, "Press Left Softkey to Send", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-    }
-
-private:
-    std::string title;
-    std::string promptText;
-    bool isPin;
-    std::string inputText;
-};
-
-// ========================================================
-// InterruptManager Singleton Implementation
-// ========================================================
-InterruptManager& InterruptManager::getInstance() {
-    static InterruptManager instance;
-    return instance;
+    return 0;
 }
+class PinView : public InterruptView {
+    std::string pin, status;
+    bool waiting = false;
 
-void InterruptManager::pushInterrupt(std::shared_ptr<InterruptView> interrupt) {
-    activeInterrupt = interrupt;
-    std::cout << "[InterruptManager] New interrupt pushed: type="
-              << static_cast<int>(interrupt->getType()) << std::endl;
+  public:
+    InterruptType getType() const override {
+        return InterruptType::SIM_PIN;
+    }
+    const char *getLeftSoftkeyLabel() const override {
+        return waiting ? "Wait" : "Unlock";
+    }
+    const char *getRightSoftkeyLabel() const override {
+        return pin.empty() ? "Later" : "Clear";
+    }
+    void result(const phone::Json &e) {
+        waiting = false;
+        status = e.at("ok").flag() ? "Checking SIM..."
+                                   : e.at("error").str("PIN rejected. Check attempts left.");
+    }
+    bool onKeyEvent(PhoneKey k, bool p) override {
+        if (!p || waiting)
+            return true;
+        if (k >= PhoneKey::NUM_0 && k <= PhoneKey::NUM_9) {
+            if (pin.size() < 8)
+                pin += char('0' + int(k) - int(PhoneKey::NUM_0));
+        } else if (k == PhoneKey::SOFTKEY_RIGHT) {
+            if (pin.empty())
+                InterruptManager::getInstance().dismissCurrentInterrupt();
+            else
+                pin.pop_back();
+        } else if (k == PhoneKey::KEY_END)
+            InterruptManager::getInstance().dismissCurrentInterrupt();
+        else if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER) {
+            if (pin.size() < 4) {
+                status = "Enter 4 to 8 digits";
+                return true;
+            }
+            auto req = phone::Json::obj();
+            req["action"] = "unlock_sim";
+            req["pin"] = pin;
+            waiting = TelephonyClient::getInstance().sendAction(req);
+            std::fill(pin.begin(), pin.end(), '\0');
+            pin.clear();
+            status = waiting ? "Unlocking..." : "Modem unavailable";
+        }
+        return true;
+    }
+    void render(Graphics &g) override {
+        ui::header(g, "SIM locked");
+        g.drawTextWrapped(12, 80, 216, 70,
+                          "Enter your SIM PIN. Incorrect attempts can lock the SIM.", 0xffffff);
+        ui::card(g, 170, true, "PIN", std::string(pin.size(), '*') + "_");
+        ui::message(g, status);
+    }
+};
+class CallView : public InterruptView {
+    bool active;
+    std::string number, name, status;
+    int64_t connected;
+
+  public:
+    CallView(bool a, std::string n, std::string label, int64_t at = 0)
+        : active(a), number(std::move(n)), name(std::move(label)), connected(at) {}
+    InterruptType getType() const override {
+        return active ? InterruptType::ACTIVE_CALL : InterruptType::INCOMING_CALL;
+    }
+    const char *getLeftSoftkeyLabel() const override {
+        return active ? "" : "Answer";
+    }
+    const char *getRightSoftkeyLabel() const override {
+        return active ? "End" : "Decline";
+    }
+    bool onKeyEvent(PhoneKey k, bool pressed) override {
+        if (!pressed)
+            return false;
+        if (!active && (k == PhoneKey::KEY_CALL || k == PhoneKey::SOFTKEY_LEFT)) {
+            status = TelephonyClient::getInstance().answer() ? "Answering..." : "Modem unavailable";
+            return true;
+        }
+        if (k == PhoneKey::KEY_END || k == PhoneKey::SOFTKEY_RIGHT) {
+            status = TelephonyClient::getInstance().hangup() ? "Ending..." : "Modem unavailable";
+            return true;
+        }
+        return true;
+    }
+    void render(Graphics &g) override {
+        ui::header(g, active ? "Call connected" : "Incoming call");
+        g.drawIcon(IconType::CALLS, 120, 110, ui::accent);
+        g.drawTextEllipsis(12, 155, 216, name.empty() ? number : name, 0xffffff);
+        g.drawTextEllipsis(12, 180, 216, number, ui::muted);
+        if (active) {
+            int64_t seconds = std::max(int64_t(0), (phone::nowMs() - connected) / 1000);
+            std::ostringstream timer;
+            timer << seconds / 60 << ":" << std::setfill('0') << std::setw(2) << seconds % 60;
+            g.drawTextCentered(0, 220, 240, timer.str(), ui::accent);
+        }
+        ui::message(g, status);
+    }
+};
+class UssdView : public InterruptView {
+    std::string message, input, status;
+    bool session;
+    int scroll = 0;
+
+  public:
+    UssdView(std::string s, bool a) : message(std::move(s)), session(a) {}
+    InterruptType getType() const override {
+        return InterruptType::USSD_DIALOG;
+    }
+    const char *getLeftSoftkeyLabel() const override {
+        return session ? "Reply" : "OK";
+    }
+    const char *getRightSoftkeyLabel() const override {
+        return session ? input.empty() ? "Cancel" : "Clear" : "Dismiss";
+    }
+    bool onKeyEvent(PhoneKey k, bool pressed) override {
+        if (!pressed)
+            return false;
+        if (k == PhoneKey::SOFTKEY_RIGHT && !input.empty()) {
+            input.pop_back();
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_RIGHT || k == PhoneKey::KEY_END) {
+            if (!session || TelephonyClient::getInstance().cancelUssd())
+                InterruptManager::getInstance().dismissCurrentInterrupt();
+            else
+                status = "Modem unavailable";
+            return true;
+        }
+        if (k == PhoneKey::NAV_DOWN) {
+            scroll = std::min(scroll + 1, 100);
+            return true;
+        }
+        if (k == PhoneKey::NAV_UP) {
+            scroll = std::max(0, scroll - 1);
+            return true;
+        }
+        if (session && k >= PhoneKey::NUM_0 && k <= PhoneKey::NUM_9) {
+            if (input.size() < 32)
+                input += char('0' + int(k) - int(PhoneKey::NUM_0));
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER) {
+            if (!session)
+                InterruptManager::getInstance().dismissCurrentInterrupt();
+            else if (!input.empty())
+                status = TelephonyClient::getInstance().sendUssd(input) ? "Waiting for carrier..."
+                                                                        : "Modem unavailable";
+            return true;
+        }
+        return true;
+    }
+    void render(Graphics &g) override {
+        ui::header(g, "Carrier message");
+        scroll = g.drawTextWrapped(12, 80, 216, 155, message, 0xffffff, FontSize::MEDIUM, scroll);
+        if (session)
+            ui::card(g, 235, true, "Response", input + "_");
+        ui::message(g, status);
+    }
+};
+class StkView : public InterruptView {
+    phone::Json prompt;
+    T9Engine text;
+    std::string input, status;
+    int selected = 0;
+
+  public:
+    explicit StkView(phone::Json p) : prompt(std::move(p)) {}
+    InterruptType getType() const override {
+        return InterruptType::STK_PROMPT;
+    }
+    const char *getLeftSoftkeyLabel() const override {
+        return prompt.at("cmd").str() == "display_text" ? "OK" : "Send";
+    }
+    const char *getRightSoftkeyLabel() const override {
+        return input.empty() && text.isEmpty() ? "Cancel" : "Clear";
+    }
+    bool onKeyEvent(PhoneKey k, bool pressed) override {
+        if (!pressed)
+            return false;
+        bool menu = prompt.at("cmd").str() == "select_item",
+             entry = prompt.at("cmd").str() == "get_input";
+        bool numeric = prompt.at("numeric").flag(true);
+        if (k == PhoneKey::SOFTKEY_RIGHT && (!input.empty() || !text.isEmpty())) {
+            if (numeric)
+                input.pop_back();
+            else
+                text.backspace();
+            return true;
+        }
+        if (menu && k == PhoneKey::NAV_DOWN) {
+            selected =
+                std::min(std::max(0, int(prompt.at("items").array.size()) - 1), selected + 1);
+            return true;
+        }
+        if (menu && k == PhoneKey::NAV_UP) {
+            selected = std::max(0, selected - 1);
+            return true;
+        }
+        if (entry && numeric && k >= PhoneKey::NUM_0 && k <= PhoneKey::NUM_9) {
+            if (input.size() < size_t(prompt.at("max").integer()))
+                input += char('0' + int(k) - int(PhoneKey::NUM_0));
+            return true;
+        }
+        if (entry && !numeric &&
+            text.getDisplayText(false).size() < size_t(prompt.at("max").integer()) &&
+            text.handleKey(k))
+            return true;
+        if (k == PhoneKey::SOFTKEY_RIGHT || k == PhoneKey::KEY_END || k == PhoneKey::SOFTKEY_LEFT ||
+            k == PhoneKey::NAV_CENTER) {
+            bool cancel = k == PhoneKey::SOFTKEY_RIGHT || k == PhoneKey::KEY_END;
+            text.commitPending();
+            auto value = numeric ? input : text.getText();
+            if (!cancel && entry && value.size() < size_t(prompt.at("min").integer())) {
+                status = "Input too short";
+                return true;
+            }
+            auto req = phone::Json::obj();
+            req["action"] = "stk_response";
+            req["session"] = prompt.at("session");
+            req["status"] = cancel ? "cancel" : "ok";
+            req["text"] = entry ? value : "";
+            if (menu && !prompt.at("items").array.empty())
+                req["item"] = prompt.at("items").array[size_t(selected)].at("id");
+            status = TelephonyClient::getInstance().sendAction(req) ? "Waiting for SIM..."
+                                                                    : "Modem unavailable";
+            return true;
+        }
+        return true;
+    }
+    void render(Graphics &g) override {
+        auto cmd = prompt.at("cmd").str();
+        ui::header(g, prompt.at("title").str("SIM services"));
+        g.drawTextWrapped(12, 78, 216, 85, prompt.at("text").str(), 0xffffff);
+        if (cmd == "get_input") {
+            text.tick();
+            auto value = prompt.at("numeric").flag(true) ? input : text.getDisplayText(false);
+            if (prompt.at("is_pin").flag())
+                value = std::string(value.size(), '*');
+            ui::card(g, 183, true, "Input", value + "_");
+        }
+        if (cmd == "select_item") {
+            const auto &items = prompt.at("items").array;
+            int offset = std::max(0, selected - 2);
+            for (int i = offset; i < std::min(int(items.size()), offset + 3); ++i)
+                ui::card(g, 106 + (i - offset) * 46, i == selected,
+                         items[size_t(i)].at("text").str(), "");
+        }
+        ui::message(g, status);
+    }
+};
+class NoticeView : public InterruptView {
+    std::string title, text;
+
+  public:
+    NoticeView(std::string t, std::string m) : title(std::move(t)), text(std::move(m)) {}
+    InterruptType getType() const override {
+        return InterruptType::FLASH_SMS;
+    }
+    const char *getLeftSoftkeyLabel() const override {
+        return "OK";
+    }
+    const char *getRightSoftkeyLabel() const override {
+        return "Dismiss";
+    }
+    bool onKeyEvent(PhoneKey k, bool pressed) override {
+        if (pressed && (k == PhoneKey::NAV_CENTER || k == PhoneKey::SOFTKEY_LEFT ||
+                        k == PhoneKey::SOFTKEY_RIGHT || k == PhoneKey::KEY_END))
+            InterruptManager::getInstance().dismissCurrentInterrupt();
+        return true;
+    }
+    void render(Graphics &g) override {
+        ui::header(g, title);
+        g.drawTextWrapped(12, 85, 216, 190, text, 0xffffff);
+    }
+};
+class AlarmView : public InterruptView {
+    std::string title, status;
+    std::function<bool(bool)> action;
+
+  public:
+    AlarmView(std::string t, std::function<bool(bool)> fn)
+        : title(std::move(t)), action(std::move(fn)) {}
+    InterruptType getType() const override {
+        return InterruptType::ALARM;
+    }
+    const char *getLeftSoftkeyLabel() const override {
+        return "Snooze";
+    }
+    const char *getRightSoftkeyLabel() const override {
+        return "Dismiss";
+    }
+    bool onKeyEvent(PhoneKey k, bool pressed) override {
+        if (!pressed)
+            return false;
+        if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER ||
+            k == PhoneKey::SOFTKEY_RIGHT || k == PhoneKey::KEY_END) {
+            if (action(k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER))
+                status = "Saving...";
+            else
+                status = "Alarm service unavailable";
+        }
+        return true;
+    }
+    void render(Graphics &g) override {
+        ui::header(g, "Alarm");
+        g.drawIcon(IconType::ALARMS, 120, 110, ui::accent);
+        g.drawTextWrapped(12, 160, 216, 75, title, 0xffffff);
+        g.drawText(12, 240, "Snooze: 5 minutes", ui::muted, FontSize::SMALL);
+        ui::message(g, status);
+    }
+};
+} // namespace
+InterruptManager &InterruptManager::getInstance() {
+    static InterruptManager i;
+    return i;
 }
-
+void InterruptManager::pushInterrupt(std::shared_ptr<InterruptView> view) {
+    auto type = view->getType();
+    int64_t expiry = (type == InterruptType::USSD_DIALOG || type == InterruptType::STK_PROMPT)
+                         ? phone::nowMs() + 120000
+                         : 0;
+    pending.erase(std::remove_if(pending.begin(), pending.end(),
+                                 [&](const Queued &q) { return q.view->getType() == type; }),
+                  pending.end());
+    if (!active || active->getType() == type) {
+        active = std::move(view);
+        expires = expiry;
+        return;
+    }
+    if (priority(type) > priority(active->getType())) {
+        if (pending.size() < 8)
+            pending.push_front({active, expires});
+        active = std::move(view);
+        expires = expiry;
+    } else if (pending.size() < 8)
+        pending.push_back({std::move(view), expiry});
+}
 void InterruptManager::dismissCurrentInterrupt() {
-    if (activeInterrupt) {
-        std::cout << "[InterruptManager] Dismissed active interrupt." << std::endl;
-        activeInterrupt.reset();
+    if (active && active->getType() == InterruptType::ALARM)
+        alarmKey.clear();
+    active.reset();
+    expires = 0;
+    tick();
+}
+void InterruptManager::dismissType(InterruptType type) {
+    pending.erase(std::remove_if(pending.begin(), pending.end(),
+                                 [&](const Queued &q) { return q.view->getType() == type; }),
+                  pending.end());
+    if (active && active->getType() == type)
+        dismissCurrentInterrupt();
+    if (type == InterruptType::ALARM)
+        alarmKey.clear();
+    if (type == InterruptType::STK_PROMPT)
+        lastStkSession.clear();
+}
+void InterruptManager::tick() {
+    auto now = phone::nowMs();
+    pending.erase(std::remove_if(pending.begin(), pending.end(),
+                                 [&](const Queued &q) { return q.expires && q.expires <= now; }),
+                  pending.end());
+    if (active && expires && expires <= now) {
+        active.reset();
+        expires = 0;
+    }
+    if (!active && !pending.empty()) {
+        auto best =
+            std::max_element(pending.begin(), pending.end(), [](const Queued &a, const Queued &b) {
+                return priority(a.view->getType()) < priority(b.view->getType());
+            });
+        active = best->view;
+        expires = best->expires;
+        pending.erase(best);
     }
 }
-
-void InterruptManager::render(Graphics& gfx) {
-    if (activeInterrupt) {
-        activeInterrupt->render(gfx);
-    }
+void InterruptManager::render(Graphics &g) {
+    auto current = active;
+    if (current)
+        current->render(g);
+}
+bool InterruptManager::dispatchKeyEvent(PhoneKey k, bool p) {
+    auto current = active;
+    return current ? current->onKeyEvent(k, p) : false;
+}
+const char *InterruptManager::getLeftSoftkeyLabel() const {
+    return active ? active->getLeftSoftkeyLabel() : "Select";
+}
+const char *InterruptManager::getRightSoftkeyLabel() const {
+    return active ? active->getRightSoftkeyLabel() : "Back";
+}
+void InterruptManager::showIncomingCall(const std::string &n, const std::string &name) {
+    pushInterrupt(std::make_shared<CallView>(false, n, name));
+}
+void InterruptManager::showActiveCall(const std::string &n, int64_t at) {
+    dismissType(InterruptType::INCOMING_CALL);
+    pushInterrupt(std::make_shared<CallView>(true, n, "", at));
+}
+void InterruptManager::showUssdDialog(const std::string &s, bool a) {
+    pushInterrupt(std::make_shared<UssdView>(s, a));
+}
+void InterruptManager::showStkPrompt(const std::string &t, const std::string &s, bool p) {
+    auto j = phone::Json::obj();
+    j["title"] = t;
+    j["text"] = s;
+    j["is_pin"] = p;
+    j["numeric"] = true;
+    j["cmd"] = p ? "get_input" : "display_text";
+    j["min"] = 4;
+    j["max"] = 6;
+    pushInterrupt(std::make_shared<StkView>(j));
+}
+void InterruptManager::showNotice(const std::string &t, const std::string &s) {
+    pushInterrupt(std::make_shared<NoticeView>(t, s));
+}
+void InterruptManager::showSimPin() {
+    if (active && active->getType() == InterruptType::SIM_PIN)
+        return;
+    for (const auto &q : pending)
+        if (q.view->getType() == InterruptType::SIM_PIN)
+            return;
+    pushInterrupt(std::make_shared<PinView>());
+}
+void InterruptManager::simPinResult(const phone::Json &e) {
+    if (auto v = std::dynamic_pointer_cast<PinView>(active))
+        v->result(e);
+    for (auto &q : pending)
+        if (auto v = std::dynamic_pointer_cast<PinView>(q.view))
+            v->result(e);
+}
+void InterruptManager::showAlarm(const std::string &key, const std::string &title,
+                                 std::function<bool(bool)> action) {
+    if (alarmKey == key)
+        return;
+    alarmKey = key;
+    pushInterrupt(std::make_shared<AlarmView>(title, std::move(action)));
 }
 
-bool InterruptManager::dispatchKeyEvent(PhoneKey key, bool isPressed) {
-    if (activeInterrupt) {
-        return activeInterrupt->onKeyEvent(key, isPressed);
-    }
-    return false;
-}
-
-const char* InterruptManager::getLeftSoftkeyLabel() const {
-    if (activeInterrupt) {
-        return activeInterrupt->getLeftSoftkeyLabel();
-    }
-    return "Select";
-}
-
-const char* InterruptManager::getRightSoftkeyLabel() const {
-    if (activeInterrupt) {
-        return activeInterrupt->getRightSoftkeyLabel();
-    }
-    return "Back";
-}
-
-void InterruptManager::showIncomingCall(const std::string& number, const std::string& name) {
-    pushInterrupt(std::make_shared<IncomingCallView>(number, name));
-}
-
-void InterruptManager::showUssdDialog(const std::string& message, bool sessionActive) {
-    pushInterrupt(std::make_shared<UssdDialogView>(message, sessionActive));
-}
-
-void InterruptManager::showStkPrompt(const std::string& title, const std::string& promptText, bool isPin) {
-    pushInterrupt(std::make_shared<StkPromptView>(title, promptText, isPin));
+void InterruptManager::showStkPrompt(const phone::Json &prompt) {
+    if (lastStkSession == prompt.at("session").str() && !lastStkSession.empty())
+        return;
+    lastStkSession = prompt.at("session").str();
+    pushInterrupt(std::make_shared<StkView>(prompt));
 }

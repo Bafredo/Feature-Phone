@@ -1,26 +1,15 @@
 #pragma once
 #include "app.h"
+#include "data_store.h"
 #include "t9_engine.h"
 #include <string>
 #include <vector>
 
-enum class CallsTab {
-    DIALER = 0,
-    CALL_LOGS = 1,
-    CONTACTS = 2
-};
+enum class CallsTab { DIALER = 0, CALL_LOGS = 1, CONTACTS = 2 };
 
-enum class CallState {
-    IDLE,
-    CALLING,
-    ACTIVE_CALL
-};
+enum class CallState { IDLE, CALLING, ACTIVE_CALL };
 
-enum class LogType {
-    MISSED,
-    INCOMING,
-    OUTGOING
-};
+enum class LogType { MISSED, INCOMING, OUTGOING };
 
 struct CallLogEntry {
     std::string name;
@@ -35,31 +24,38 @@ struct PhoneContact {
 };
 
 class CallsApp : public App {
-public:
+  public:
     CallsApp();
 
-    const char* getId() const override { return "calls"; }
-    const char* getTitle() const override { return "Calls"; }
+    const char *getId() const override {
+        return "calls";
+    }
+    const char *getTitle() const override {
+        return "Calls";
+    }
 
     void onLaunch() override;
     void onClose() override;
-    void render(Graphics& gfx) override;
+    void render(Graphics &gfx) override;
     bool onKeyEvent(PhoneKey key, bool isPressed) override;
 
-    const char* getLeftSoftkeyLabel() const override;
-    const char* getRightSoftkeyLabel() const override;
+    const char *getLeftSoftkeyLabel() const override;
+    const char *getRightSoftkeyLabel() const override;
 
-    void dialNumber(const std::string& num);
+    void onServiceEvent(const phone::Json &event);
+    void reload();
+    void dialNumber(const std::string &num);
 
-private:
+  private:
     void updateFilteredContacts();
 
-    void renderTabs(Graphics& gfx, int topY);
-    void renderDialer(Graphics& gfx, int topY, int height);
-    void renderCallLogs(Graphics& gfx, int topY, int height);
-    void renderContacts(Graphics& gfx, int topY, int height);
-    void renderInCall(Graphics& gfx, int topY, int height);
+    void renderTabs(Graphics &gfx, int topY);
+    void renderDialer(Graphics &gfx, int topY, int height);
+    void renderCallLogs(Graphics &gfx, int topY, int height);
+    void renderContacts(Graphics &gfx, int topY, int height);
+    void renderInCall(Graphics &gfx, int topY, int height);
 
+    std::string operationStatus;
     CallsTab activeTab{CallsTab::DIALER};
     CallState callState{CallState::IDLE};
 

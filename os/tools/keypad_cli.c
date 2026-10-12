@@ -34,9 +34,11 @@ int main(void) {
     printf("    Ctrl + C     : Exit keypad controller\r\n");
     printf("==========================================================\r\n");
 
-    fifo_fd = open("/tmp/phone_input", O_WRONLY);
+    const char *runtime=getenv("FEATUREPHONE_RUNTIME_DIR");
+    char path[256];snprintf(path,sizeof(path),"%s/phone_input",runtime?runtime:"/run");
+    fifo_fd = open(path, O_WRONLY | O_NONBLOCK);
     if (fifo_fd < 0) {
-        perror("Cannot open /tmp/phone_input");
+        perror("Cannot open phone input FIFO");
         return 1;
     }
 

@@ -1,3 +1,5 @@
+> Historical concept plan. Current OS behavior and release gates are documented in [os/README.md](os/README.md) and [os/QUALIFICATION.md](os/QUALIFICATION.md).
+
 # FeaturePhone: Staged Implementation Plan
 
 This plan breaks the development of the Raspberry Pi Zero W Feature Phone into **6 structured stages**, prioritizing fast feedback cycles, testability via PC simulation and QEMU, and reliable hardware integration.

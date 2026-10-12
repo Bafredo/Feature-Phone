@@ -1,35 +1,22 @@
-# FeaturePhone OS - Master Build & Emulation Makefile
-
-all: arm
-
-# Fast cross-compile of all C++ apps and daemons for ARMv6 + auto-repack (< 2s)
+.PHONY: all native arm pack qemu qemu-gui test test-qemu sanitize
+all: native
+native:
+	$(MAKE) -C os/launcher
+	$(MAKE) -C os/services/telephonyd
+	$(MAKE) -C os/services/wifid
+	$(MAKE) -C os/services/alarmd
+	$(MAKE) -C os/services/supervisor
 arm:
-	@./os/tools/build_arm.sh
-
-# Sub-100ms ext4 rootfs disk image pack
+	./os/tools/build_arm.sh
 pack:
-	@./os/tools/pack_rootfs.sh
-
-# Run QEMU in interactive serial console mode
+	./os/tools/pack_rootfs.sh
 qemu:
-	@./os/tools/run_qemu.sh
-
-# Run QEMU with graphical window
+	./os/tools/run_qemu.sh
 qemu-gui:
-	@./os/tools/run_qemu.sh --gui
-
-# Automated boot test & screenshot verification
-test-qemu:
-	@./os/tools/run_qemu.sh --screenshot /tmp/qemu_verify.ppm
-	@echo "Test completed successfully."
-
-# Flash to physical microSD card (runs with sudo)
-flash:
-	@sudo ./os/tools/flash_sdcard.sh
-
-clean:
-	@$(MAKE) -C os/launcher clean
-	@$(MAKE) -C os/services/telephonyd clean
-	@$(MAKE) -C os/services/wifid clean
-
-.PHONY: all arm pack qemu qemu-gui test-qemu flash clean
+	./os/tools/run_qemu.sh --gui
+test: native
+	python3 os/tests/test_os.py
+sanitize:
+	./os/tests/sanitize.sh
+test-qemu: arm
+	./os/tools/run_qemu.sh --screenshot /tmp/qemu_verify.ppm

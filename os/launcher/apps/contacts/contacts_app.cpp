@@ -1,163 +1,231 @@
 #include "contacts_app.h"
 #include "app_manager.h"
 #include "calls_app.h"
-#include "graphics.h"
-#include "theme.h"
-#include <iostream>
-#include <algorithm>
-
-static std::string toLowerStr(const std::string& str) {
-    std::string s = str;
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return std::tolower(c); });
+#include "ui.h"
+#include <cctype>
+using phone::Json;
+static std::string lower(std::string s) {
+    for (auto &c : s)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }
-
 ContactsApp::ContactsApp() {
-    contacts = {
-        {"Alice Smith",       "+1 555-0123"},
-        {"Bob Jones",         "+1 555-0188"},
-        {"Charlie Brown",     "+1 555-0144"},
-        {"Doctor Office",     "+1 555-0199"},
-        {"Emergency (911)",   "911"},
-        {"Mom",               "+1 555-0100"},
-        {"Workplace",         "+1 555-0155"}
-    };
-    updateFilteredContacts();
+    reload();
 }
-
-void ContactsApp::updateFilteredContacts() {
-    std::string query = toLowerStr(searchT9.getText());
-    filteredContacts.clear();
-
-    if (query.empty()) {
-        filteredContacts = contacts;
-    } else {
-        for (const auto& c : contacts) {
-            std::string nameLower = toLowerStr(c.name);
-            if (nameLower.find(query) != std::string::npos || c.number.find(query) != std::string::npos) {
-                filteredContacts.push_back(c);
-            }
-        }
-    }
-    selectedIndex = 0;
+void ContactsApp::reload() {
+    contacts = phone::data().read("contacts");
+    status = phone::data().error;
+    filter();
 }
-
+void ContactsApp::filter() {
+    auto query = lower(search.getDisplayText(false));
+    filtered.clear();
+    for (size_t i = 0; i < contacts.array.size(); ++i)
+        if (lower(contacts.array[i].at("name").str()).find(query) != std::string::npos ||
+            contacts.array[i].at("number").str().find(query) != std::string::npos)
+            filtered.push_back(i);
+    selected = std::clamp(selected, 0, std::max(0, int(filtered.size()) - 1));
+}
 void ContactsApp::onLaunch() {
-    selectedIndex = 0;
-    searchT9.clear();
-    updateFilteredContacts();
+    reload();
 }
-
-void ContactsApp::onClose() {
-    selectedIndex = 0;
-    searchT9.clear();
+void ContactsApp::onClose() {}
+const char *ContactsApp::getLeftSoftkeyLabel() const {
+    return mode == Name            ? "Next"
+           : mode == Number        ? "Save"
+           : mode == DeleteConfirm ? "Delete"
+           : filtered.empty()      ? "New"
+                                   : "Call";
 }
-
-const char* ContactsApp::getRightSoftkeyLabel() const {
-    if (!searchT9.isEmpty()) {
-        return "Clear";
+const char *ContactsApp::getRightSoftkeyLabel() const {
+    return mode == Name            ? nameInput.isEmpty() ? "Cancel" : "Clear"
+           : mode == Number        ? numberInput.empty() ? "Back" : "Clear"
+           : mode == DeleteConfirm ? "Cancel"
+           : search.isEmpty()      ? "Back"
+                                   : "Clear";
+}
+void ContactsApp::beginEdit(bool fresh) {
+    editId = "";
+    nameInput.clear();
+    numberInput.clear();
+    if (!fresh && !filtered.empty()) {
+        auto c = contacts.array[filtered[size_t(selected)]];
+        editId = c.at("id").str();
+        nameInput.setText(c.at("name").str());
+        numberInput = c.at("number").str();
     }
-    return "Back";
+    mode = Name;
+    status.clear();
 }
-
-bool ContactsApp::onKeyEvent(PhoneKey key, bool isPressed) {
-    if (!isPressed) return false;
-
-    // Immediately typing on keypad writes to search bar!
-    if ((key >= PhoneKey::NUM_0 && key <= PhoneKey::NUM_9) || key == PhoneKey::KEY_STAR) {
-        searchT9.handleKey(key);
-        updateFilteredContacts();
+bool ContactsApp::save() {
+    nameInput.commitPending();
+    if (nameInput.isEmpty() || nameInput.getText().size() > 64 ||
+        !phone::validNumber(numberInput)) {
+        status = "Enter name and valid number";
+        return false;
+    }
+    auto c = Json::obj();
+    c["id"] = editId.empty()
+                  ? std::to_string(std::time(nullptr)) + ":" + std::to_string(phone::nowMs())
+                  : editId;
+    c["name"] = nameInput.getText();
+    c["number"] = numberInput;
+    bool ok = phone::data().update("contacts", [&](Json &list) {
+        if (list.array.size() >= 1000 && editId.empty())
+            throw std::runtime_error("Contact limit reached");
+        for (auto &old : list.array)
+            if (old.at("id").str() == editId && !editId.empty()) {
+                old = c;
+                return;
+            }
+        list.array.push_back(c);
+    });
+    if (ok) {
+        mode = List;
+        reload();
+        status = "Contact saved";
+    } else
+        status = phone::data().error;
+    return ok;
+}
+bool ContactsApp::onKeyEvent(PhoneKey key, bool pressed) {
+    if (!pressed)
+        return false;
+    if (mode == Name) {
+        if (nameInput.getDisplayText(false).size() < 64 && nameInput.handleKey(key))
+            return true;
+        if (key == PhoneKey::SOFTKEY_RIGHT) {
+            if (!nameInput.isEmpty())
+                nameInput.backspace();
+            else
+                mode = List;
+            return true;
+        }
+        if (key == PhoneKey::SOFTKEY_LEFT || key == PhoneKey::NAV_CENTER) {
+            nameInput.commitPending();
+            mode = Number;
+            return true;
+        }
+        return key == PhoneKey::KEY_END ? false : true;
+    }
+    if (mode == Number) {
+        if (key >= PhoneKey::NUM_0 && key <= PhoneKey::NUM_9) {
+            if (numberInput.size() < 32)
+                numberInput += char('0' + int(key) - int(PhoneKey::NUM_0));
+            return true;
+        }
+        if (key == PhoneKey::KEY_STAR) {
+            if (numberInput.empty())
+                numberInput = "+";
+            return true;
+        }
+        if (key == PhoneKey::SOFTKEY_RIGHT) {
+            if (numberInput.empty())
+                mode = Name;
+            else
+                numberInput.pop_back();
+            return true;
+        }
+        if (key == PhoneKey::SOFTKEY_LEFT || key == PhoneKey::NAV_CENTER) {
+            save();
+            return true;
+        }
+        return key == PhoneKey::KEY_END ? false : true;
+    }
+    if (mode == DeleteConfirm) {
+        if (key == PhoneKey::SOFTKEY_RIGHT) {
+            mode = List;
+            return true;
+        }
+        if (key == PhoneKey::SOFTKEY_LEFT || key == PhoneKey::NAV_CENTER) {
+            auto id = contacts.array[filtered[size_t(selected)]].at("id").str();
+            if (phone::data().update("contacts", [&](Json &list) {
+                    list.array.erase(
+                        std::remove_if(list.array.begin(), list.array.end(),
+                                       [&](const Json &c) { return c.at("id").str() == id; }),
+                        list.array.end());
+                })) {
+                mode = List;
+                reload();
+            } else
+                status = phone::data().error;
+            return true;
+        }
         return true;
     }
-
-    // Scroll as usual
-    if (key == PhoneKey::NAV_DOWN) {
-        if (selectedIndex + 1 < static_cast<int>(filteredContacts.size())) {
-            selectedIndex++;
-            return true;
-        }
-    } else if (key == PhoneKey::NAV_UP) {
-        if (selectedIndex > 0) {
-            selectedIndex--;
-            return true;
-        }
-    } else if (key == PhoneKey::SOFTKEY_RIGHT) {
-        if (!searchT9.isEmpty()) {
-            searchT9.backspace();
-            updateFilteredContacts();
-            return true;
-        }
-        return false; // Let AppManager exit and clear backstack
-    } else if (key == PhoneKey::KEY_CALL || key == PhoneKey::SOFTKEY_LEFT || key == PhoneKey::NAV_CENTER) {
-        if (!filteredContacts.empty()) {
-            const auto& c = filteredContacts[selectedIndex];
-            std::cout << "[Contacts] Calling: " << c.name << " (" << c.number << ")" << std::endl;
-
-            auto callsAppPtr = std::dynamic_pointer_cast<CallsApp>(AppManager::getInstance().getApp("calls"));
-            if (callsAppPtr) {
-                AppManager::getInstance().closeCurrentApp();
-                AppManager::getInstance().launchApp("calls");
-                callsAppPtr->dialNumber(c.number);
-                return true;
-            }
-        }
+    if (key == PhoneKey::KEY_HASH) {
+        beginEdit(true);
+        return true;
     }
-
+    if (key == PhoneKey::NAV_RIGHT && !filtered.empty()) {
+        beginEdit(false);
+        return true;
+    }
+    if (key == PhoneKey::NAV_LEFT && !filtered.empty()) {
+        mode = DeleteConfirm;
+        return true;
+    }
+    if (search.handleKey(key)) {
+        filter();
+        return true;
+    }
+    if (key == PhoneKey::SOFTKEY_RIGHT && !search.isEmpty()) {
+        search.backspace();
+        filter();
+        return true;
+    }
+    if (key == PhoneKey::NAV_UP) {
+        selected = std::max(0, selected - 1);
+        return true;
+    }
+    if (key == PhoneKey::NAV_DOWN) {
+        selected = std::min(std::max(0, int(filtered.size()) - 1), selected + 1);
+        return true;
+    }
+    if (key == PhoneKey::NAV_CENTER || key == PhoneKey::SOFTKEY_LEFT || key == PhoneKey::KEY_CALL) {
+        if (filtered.empty()) {
+            beginEdit(true);
+            return true;
+        }
+        auto c = contacts.array[filtered[size_t(selected)]];
+        auto calls = std::dynamic_pointer_cast<CallsApp>(AppManager::getInstance().getApp("calls"));
+        if (calls) {
+            AppManager::getInstance().launchApp("calls");
+            calls->dialNumber(c.at("number").str());
+        }
+        return true;
+    }
     return false;
 }
-
-void ContactsApp::render(Graphics& gfx) {
-    searchT9.tick();
-    int appTop = Theme::STATUS_BAR_HEIGHT;
-    int appHeight = Theme::SCREEN_HEIGHT - Theme::STATUS_BAR_HEIGHT - Theme::SOFTKEY_BAR_HEIGHT;
-
-    gfx.fillRect(0, appTop, Theme::SCREEN_WIDTH, appHeight, Theme::COLOR_BG_CANVAS);
-
-    // Header
-    gfx.drawText(12, appTop + 8, "Phonebook Contacts", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-    gfx.drawLine(0, appTop + 22, Theme::SCREEN_WIDTH, appTop + 22, 0x1A1A1A);
-
-    // Search Bar
-    int searchY = appTop + 28;
-    int searchH = 24;
-    gfx.fillRoundedRect(10, searchY, Theme::SCREEN_WIDTH - 20, searchH, 4, 0x141414);
-    uint32_t searchBd = searchT9.isEmpty() ? 0x2A2A2A : 0x50DC78;
-    gfx.drawRoundedRect(10, searchY, Theme::SCREEN_WIDTH - 20, searchH, 4, searchBd, 1);
-
-    if (searchT9.isEmpty()) {
-        gfx.drawText(18, searchY + 6, "Search: Type on keypad...", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
+void ContactsApp::render(Graphics &g) {
+    search.tick();
+    nameInput.tick();
+    filter();
+    ui::header(g,
+               mode == List            ? "Contacts"
+               : mode == DeleteConfirm ? "Delete contact?"
+                                       : "Edit contact",
+               mode == List ? "#: New  Right: Edit  Left: Delete" : "");
+    if (mode == List) {
+        g.drawTextEllipsis(12, 70, 216, "Search: " + search.getDisplayText(false), ui::muted,
+                           FontSize::SMALL);
+        if (filtered.empty())
+            g.drawText(12, 112, "No contacts. Press # to add.", ui::muted, FontSize::SMALL);
+        int offset = std::max(0, selected - 3);
+        for (int i = offset; i < std::min(int(filtered.size()), offset + 4); ++i) {
+            auto c = contacts.array[filtered[size_t(i)]];
+            ui::card(g, 90 + (i - offset) * 46, i == selected, c.at("name").str(),
+                     c.at("number").str());
+        }
+    } else if (mode == DeleteConfirm) {
+        g.drawTextWrapped(12, 95, 216, 90,
+                          "Delete " + contacts.array[filtered[size_t(selected)]].at("name").str() +
+                              "? This removes the saved contact.",
+                          0xffffff);
     } else {
-        std::string searchDisplay = "Search: " + searchT9.getDisplayText(true);
-        gfx.drawText(18, searchY + 6, searchDisplay, Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
+        ui::card(g, 90, mode == Name, "Name", nameInput.getDisplayText(false));
+        ui::card(g, 140, mode == Number, "Number", numberInput);
+        g.drawText(12, 205, "Press * first for +", ui::muted, FontSize::SMALL);
     }
-
-    // Scrollable Filtered List
-    int itemY = searchY + searchH + 8;
-    if (filteredContacts.empty()) {
-        gfx.drawTextCentered(0, itemY + 30, Theme::SCREEN_WIDTH, "No matching contacts", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-        return;
-    }
-
-    int visibleCount = 4;
-    int scrollOffset = std::max(0, selectedIndex - 1);
-    if (scrollOffset + visibleCount > static_cast<int>(filteredContacts.size())) {
-        scrollOffset = std::max(0, static_cast<int>(filteredContacts.size()) - visibleCount);
-    }
-
-    for (int i = 0; i < visibleCount && (scrollOffset + i) < static_cast<int>(filteredContacts.size()); i++) {
-        int idx = scrollOffset + i;
-        const auto& c = filteredContacts[idx];
-        bool isSelected = (idx == selectedIndex);
-
-        uint32_t bg = isSelected ? 0x222222 : 0x121212;
-        uint32_t bd = isSelected ? 0xFFFFFF : 0x282828;
-
-        gfx.fillRoundedRect(10, itemY, Theme::SCREEN_WIDTH - 20, 36, 4, bg);
-        gfx.drawRoundedRect(10, itemY, Theme::SCREEN_WIDTH - 20, 36, 4, bd, isSelected ? 2 : 1);
-
-        gfx.drawText(20, itemY + 6, c.name, Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-        gfx.drawText(20, itemY + 21, c.number, Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-
-        itemY += 42;
-    }
+    ui::message(g, status);
 }

@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+[ ! -f /etc/featurephone.conf ] || . /etc/featurephone.conf
+export FEATUREPHONE_RUNTIME_DIR=${FEATUREPHONE_RUNTIME_DIR:-/run}
+export FEATUREPHONE_DATA_DIR=${FEATUREPHONE_DATA_DIR:-/data}
+export FEATUREPHONE_FB_DEVICE=${FEATUREPHONE_FB_DEVICE:-/dev/fb0}
+FEATUREPHONE_MODE=${FEATUREPHONE_MODE:-hardware}
+PIDFILE="$FEATUREPHONE_RUNTIME_DIR/launcher.pid"
+case "${1:-}" in
+    start)
+        mkdir -p "$FEATUREPHONE_RUNTIME_DIR"
+        set --
+        if [ "$FEATUREPHONE_MODE" = simulation ]; then
+            :
+        elif [ "$FEATUREPHONE_MODE" != hardware ]; then
+            echo "Invalid FeaturePhone mode" >&2
+            exit 1
+        fi
+        remaining=30
+        while [ ! -c /dev/fb0 ] && [ ! -c /dev/fb1 ] && [ "$remaining" -gt 0 ]; do
+            sleep 0.1
+            remaining=$((remaining-1))
+        done
+        if [ ! -c /dev/fb0 ] && [ ! -c /dev/fb1 ]; then
+            echo "Framebuffer unavailable" >&2
+            exit 1
+        fi
+        start-stop-daemon -S -b -m -p "$PIDFILE" -x /usr/bin/phone-supervise -- /usr/bin/launcher "$@"
+        ;;
+    stop)
+        start-stop-daemon -K -p "$PIDFILE" || true
+        ;;
+    restart)
+        "$0" stop
+        sleep 1
+        "$0" start
+        ;;
+    *) exit 2 ;;
+esac

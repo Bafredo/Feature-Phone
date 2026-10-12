@@ -1,65 +1,54 @@
 #pragma once
+#include "../../../common/store.h"
 #include "at_channel.h"
-#include "stk_engine.h"
 #include "ipc_server.h"
-#include <string>
-#include <memory>
-#include <thread>
+#include "stk_engine.h"
 #include <atomic>
-
-enum class CallState {
-    IDLE,
-    INCOMING_RINGING,
-    OUTGOING_DIALING,
-    ACTIVE_CALL
-};
+#include <condition_variable>
+#include <deque>
 
 class TelephonyEngine {
-public:
-    TelephonyEngine(std::shared_ptr<AtChannel> atChannel,
-                    std::shared_ptr<IpcServer> ipcServer);
+  public:
+    TelephonyEngine(std::shared_ptr<AtChannel> at, std::shared_ptr<IpcServer> ipc,
+                    bool mock = false);
     ~TelephonyEngine();
-
     bool init();
-    void start();
+    bool start();
     void stop();
 
-    // Action handlers (invoked via IPC from UI)
-    void handleAction(const std::string& actionJson, int clientFd);
-
-    // Call management
-    bool dial(const std::string& number);
-    bool answer();
-    bool hangup();
-
-    // SMS & USSD
-    bool sendSms(const std::string& recipient, const std::string& text);
-    bool sendUssd(const std::string& ussdCode);
-
-    // STK Terminal Response
-    bool sendStkResponse(bool ok, const std::string& text);
-
-    // State getters
-    CallState getCallState() const { return callState; }
-    int getSignalBars() const { return signalBars; }
-    std::string getCarrierName() const { return carrierName; }
-
-private:
-    void onUrc(const std::string& urcLine);
-    void pollStatusLoop();
-    void updateSignal();
-
+  private:
+    struct Task {
+        std::string text;
+        int client = -1;
+        bool urc = false;
+    };
+    void enqueue(Task task);
+    void loop();
+    void action(const std::string &text, int fd);
+    void onUrc(const std::string &line);
+    void status();
+    void callPoll(bool force = false);
+    void readSms(int index);
+    bool ingestPdu(const std::string &hex);
+    void publish(const phone::Json &event);
+    phone::Json snapshot();
     std::shared_ptr<AtChannel> at;
     std::shared_ptr<IpcServer> ipc;
+    phone::Store store;
+    bool mock = false, stkSupported = false, configured = false, smsConfigured = false,
+         ready = false, ussdActive = false, incomingCall = false;
+    std::string callState = "idle", number, carrier, simState = "unknown";
+    int bars = 0, csq = 99;
+    int64_t connectedAt = 0, stkExpires = 0;
     StkEngine stk;
-
-    CallState callState{CallState::IDLE};
-    std::string currentNumber;
-    std::string currentName;
-    int signalBars{0};
-    int csqRssi{99};
-    std::string carrierName{"ZeroNet"};
-
-    std::thread pollerThread;
+    StkPrompt stkPrompt;
+    phone::Json stkItems = phone::Json::list();
+    std::string stkSession;
+    void publishStk();
     std::atomic<bool> running{false};
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<Task> tasks;
+    std::thread worker;
+    std::atomic<bool> overflow{false};
 };

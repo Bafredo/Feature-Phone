@@ -1,190 +1,273 @@
 #include "sms_app.h"
-#include "graphics.h"
-#include "theme.h"
-#include <iostream>
-
+#include "telephony_client.h"
+#include "ui.h"
+using phone::Json;
 SmsApp::SmsApp() {
-    threads = {
-        {"Alice", "+1 555-0123", "Hey! Are we still meeting?", "11:45", true},
-        {"Bob",   "+1 555-0188", "Sounds good, see you at 5.", "09:20", false},
-        {"Carrier", "100",       "Your bundle expires in 3 days.", "Yesterday", false}
-    };
+    reload();
+    auto draft = phone::data().read("draft", Json::obj());
+    recipient = draft.at("number").str();
+    input.setText(draft.at("text").str());
 }
-
+void SmsApp::reload() {
+    messages = phone::data().read("messages");
+    std::reverse(messages.array.begin(), messages.array.end());
+    selected = std::clamp(selected, 0, std::max(0, int(messages.array.size()) - 1));
+    if (!phone::data().error.empty())
+        status = phone::data().error;
+}
+int SmsApp::unreadCount() const {
+    int n = 0;
+    for (const auto &m : messages.array)
+        if (m.at("unread").flag())
+            ++n;
+    return n;
+}
 void SmsApp::onLaunch() {
-    viewMode = SmsViewMode::INBOX;
-    selectedThreadIndex = 0;
+    reload();
 }
-
 void SmsApp::onClose() {
-    viewMode = SmsViewMode::INBOX;
-    t9.clear();
+    saveDraft();
 }
-
-const char* SmsApp::getLeftSoftkeyLabel() const {
-    if (viewMode == SmsViewMode::INBOX) {
-        return "Open";
-    } else if (viewMode == SmsViewMode::COMPOSER) {
-        return "Send";
-    } else {
-        return "Reply";
+bool SmsApp::saveDraft() {
+    auto draft = Json::obj();
+    draft["number"] = recipient;
+    draft["text"] = input.getDisplayText(false);
+    bool ok = phone::data().write("draft", draft);
+    if (!ok)
+        status = phone::data().error;
+    return ok;
+}
+void SmsApp::compose(const std::string &n) {
+    if (!n.empty())
+        recipient = n;
+    mode = recipient.empty() ? Recipient : Compose;
+    scroll = 0;
+    status.clear();
+}
+const char *SmsApp::getLeftSoftkeyLabel() const {
+    return deleting                   ? "Delete"
+           : mode == Inbox            ? "New"
+           : mode == Read             ? "Reply"
+           : mode == Recipient        ? "Next"
+           : sending                  ? "Sending"
+           : uncertain && !retryArmed ? "Retry?"
+                                      : "Send";
+}
+const char *SmsApp::getRightSoftkeyLabel() const {
+    return mode == Compose     ? input.isEmpty() ? "Back" : "Clear"
+           : mode == Recipient ? recipient.empty() ? "Back" : "Clear"
+                               : "Back";
+}
+void SmsApp::onServiceEvent(const Json &e) {
+    if (e.at("event").str() == "sms_received")
+        reload();
+    if (e.at("event").str() == "state") {
+        reload();
+    }
+    if (e.at("event").str() == "result" && e.at("action").str() == "send_sms") {
+        sending = false;
+        if (e.at("ok").flag()) {
+            input.clear();
+            saveDraft();
+            mode = Inbox;
+            status = "Message sent";
+        } else {
+            uncertain = e.at("status").str() == "unknown" || e.at("status").str() == "partial";
+            retryArmed = false;
+            status = uncertain ? "Delivery uncertain; inspect history"
+                               : e.at("error").str("Send failed");
+        }
+        reload();
     }
 }
-
-const char* SmsApp::getRightSoftkeyLabel() const {
-    if (viewMode == SmsViewMode::INBOX) {
-        return "Back";
-    } else if (viewMode == SmsViewMode::COMPOSER) {
-        return t9.isEmpty() ? "Back" : "Clear";
-    } else {
-        return "Back";
+bool SmsApp::onKeyEvent(PhoneKey k, bool pressed) {
+    if (!pressed)
+        return false;
+    if (deleting) {
+        if (k == PhoneKey::SOFTKEY_RIGHT) {
+            deleting = false;
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER) {
+            auto id = messages.array[size_t(selected)].at("id").str();
+            if (phone::data().update("messages", [&](Json &list) {
+                    list.array.erase(
+                        std::remove_if(list.array.begin(), list.array.end(),
+                                       [&](const Json &m) { return m.at("id").str() == id; }),
+                        list.array.end());
+                })) {
+                deleting = false;
+                mode = Inbox;
+                reload();
+                status = "Message deleted";
+            } else
+                status = phone::data().error;
+            return true;
+        }
+        return true;
     }
-}
-
-bool SmsApp::onKeyEvent(PhoneKey key, bool isPressed) {
-    if (!isPressed) return false;
-
-    if (viewMode == SmsViewMode::INBOX) {
-        if (key == PhoneKey::NAV_DOWN) {
-            if (selectedThreadIndex + 1 < static_cast<int>(threads.size())) {
-                selectedThreadIndex++;
-                return true;
-            }
-        } else if (key == PhoneKey::NAV_UP) {
-            if (selectedThreadIndex > 0) {
-                selectedThreadIndex--;
-                return true;
-            }
-        } else if (key == PhoneKey::NAV_CENTER || key == PhoneKey::SOFTKEY_LEFT) {
-            // Open thread
-            threads[selectedThreadIndex].isUnread = false; // Mark read
-            viewMode = SmsViewMode::THREAD_VIEW;
-            return true;
-        } else if (key == PhoneKey::NUM_1) {
-            // Quick new message shortcut
-            viewMode = SmsViewMode::COMPOSER;
-            t9.clear();
+    if (mode == Inbox) {
+        if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::KEY_HASH) {
+            compose();
             return true;
         }
-    } else if (viewMode == SmsViewMode::THREAD_VIEW) {
-        if (key == PhoneKey::SOFTKEY_LEFT || key == PhoneKey::NAV_CENTER) {
-            // Reply
-            viewMode = SmsViewMode::COMPOSER;
-            recipientNumber = threads[selectedThreadIndex].number;
-            t9.clear();
-            return true;
-        } else if (key == PhoneKey::SOFTKEY_RIGHT) {
-            viewMode = SmsViewMode::INBOX;
+        if (k == PhoneKey::NAV_UP) {
+            selected = std::max(0, selected - 1);
             return true;
         }
-    } else if (viewMode == SmsViewMode::COMPOSER) {
-        // T9 keypad input
-        if (t9.handleKey(key)) {
+        if (k == PhoneKey::NAV_DOWN) {
+            selected = std::min(std::max(0, int(messages.array.size()) - 1), selected + 1);
             return true;
         }
-
-        if (key == PhoneKey::SOFTKEY_RIGHT) {
-            if (!t9.isEmpty()) {
-                t9.backspace();
-                return true;
-            } else {
-                viewMode = SmsViewMode::INBOX;
+        if (k == PhoneKey::NAV_CENTER && !messages.array.empty()) {
+            auto id = messages.array[size_t(selected)].at("id").str();
+            if (!phone::data().update("messages", [&](Json &list) {
+                    for (auto &m : list.array)
+                        if (m.at("id").str() == id)
+                            m["unread"] = false;
+                }))
+                status = phone::data().error;
+            mode = Read;
+            scroll = 0;
+            reload();
+            return true;
+        }
+    } else if (mode == Read) {
+        if (k == PhoneKey::KEY_HASH) {
+            deleting = true;
+            status = "Delete this message? Select to confirm.";
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_RIGHT) {
+            mode = Inbox;
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER) {
+            compose(messages.array[size_t(selected)].at("number").str());
+            return true;
+        }
+        if (k == PhoneKey::NAV_DOWN) {
+            scroll = std::min(scroll + 1, 100);
+            return true;
+        }
+        if (k == PhoneKey::NAV_UP) {
+            scroll = std::max(0, scroll - 1);
+            return true;
+        }
+    } else if (mode == Recipient) {
+        if (k >= PhoneKey::NUM_0 && k <= PhoneKey::NUM_9) {
+            if (recipient.size() < 32)
+                recipient += char('0' + int(k) - int(PhoneKey::NUM_0));
+            saveDraft();
+            return true;
+        }
+        if (k == PhoneKey::KEY_STAR) {
+            if (recipient.empty())
+                recipient = "+";
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_RIGHT) {
+            if (!recipient.empty())
+                recipient.pop_back();
+            else
+                mode = Inbox;
+            saveDraft();
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER) {
+            if (phone::validNumber(recipient))
+                mode = Compose;
+            else
+                status = "Enter a valid recipient";
+            return true;
+        }
+    } else if (mode == Compose) {
+        if (sending)
+            return true;
+        if (k == PhoneKey::NAV_LEFT) {
+            mode = Recipient;
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_RIGHT) {
+            if (!input.isEmpty())
+                input.backspace();
+            else
+                mode = Inbox;
+            saveDraft();
+            return true;
+        }
+        if (k == PhoneKey::SOFTKEY_LEFT || k == PhoneKey::NAV_CENTER) {
+            input.commitPending();
+            if (input.isEmpty()) {
+                status = "Enter a message";
                 return true;
             }
-        } else if (key == PhoneKey::SOFTKEY_LEFT || key == PhoneKey::NAV_CENTER) {
-            // Send SMS
-            t9.commitPending();
-            std::cout << "[SMS] Sending to " << recipientNumber << ": \"" << t9.getText() << "\"" << std::endl;
-            if (!t9.getText().empty()) {
-                threads[selectedThreadIndex].lastMessage = "You: " + t9.getText();
-                threads[selectedThreadIndex].time = "Just now";
+            if (uncertain && !retryArmed) {
+                retryArmed = true;
+                status = "May duplicate SMS. Send again to retry.";
+                return true;
             }
-            viewMode = SmsViewMode::INBOX;
-            t9.clear();
+            if (saveDraft()) {
+                uncertain = false;
+                retryArmed = false;
+                sending = TelephonyClient::getInstance().sendSms(recipient, input.getText());
+                status = sending ? "Submitting..." : "Modem unavailable";
+            }
+            return true;
+        }
+        if (input.getDisplayText(false).size() < 480 && input.handleKey(k)) {
+            saveDraft();
+            return true;
+        }
+        if (k == PhoneKey::NAV_DOWN) {
+            scroll = std::min(scroll + 1, 30);
+            return true;
+        }
+        if (k == PhoneKey::NAV_UP) {
+            scroll = std::max(0, scroll - 1);
             return true;
         }
     }
-
     return false;
 }
-
-void SmsApp::render(Graphics& gfx) {
-    t9.tick(); // Process 800ms commit timeout
-    int appTop = Theme::STATUS_BAR_HEIGHT;
-    int appHeight = Theme::SCREEN_HEIGHT - Theme::STATUS_BAR_HEIGHT - Theme::SOFTKEY_BAR_HEIGHT;
-
-    gfx.fillRect(0, appTop, Theme::SCREEN_WIDTH, appHeight, Theme::COLOR_BG_CANVAS);
-
-    if (viewMode == SmsViewMode::INBOX) {
-        // Header
-        gfx.drawText(12, appTop + 8, "Messages Inbox", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-        gfx.drawText(Theme::SCREEN_WIDTH - 60, appTop + 8, "[1: New]", 0x50DC78, FontSize::SMALL);
-        gfx.drawLine(0, appTop + 22, Theme::SCREEN_WIDTH, appTop + 22, 0x1A1A1A);
-
-        int itemY = appTop + 30;
-        for (size_t i = 0; i < threads.size(); i++) {
-            const auto& t = threads[i];
-            bool isSelected = (static_cast<int>(i) == selectedThreadIndex);
-
-            // Card
-            uint32_t bg = isSelected ? 0x222222 : 0x121212;
-            uint32_t bd = isSelected ? 0xFFFFFF : 0x282828;
-            gfx.fillRoundedRect(10, itemY, Theme::SCREEN_WIDTH - 20, 48, 5, bg);
-            gfx.drawRoundedRect(10, itemY, Theme::SCREEN_WIDTH - 20, 48, 5, bd, isSelected ? 2 : 1);
-
-            // Sender name & time
-            gfx.drawText(20, itemY + 8, t.sender, Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-            gfx.drawText(Theme::SCREEN_WIDTH - 70, itemY + 8, t.time, Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-
-            // Message preview
-            gfx.drawText(20, itemY + 28, t.lastMessage.substr(0, 24), Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-
-            // Unread dot
-            if (t.isUnread) {
-                gfx.fillCircle(Theme::SCREEN_WIDTH - 25, itemY + 24, 3, 0x50DC78);
-            }
-
-            itemY += 56;
+void SmsApp::render(Graphics &g) {
+    input.tick();
+    ui::header(g,
+               mode == Inbox       ? "Messages"
+               : mode == Read      ? "Message"
+               : mode == Recipient ? "Recipient"
+                                   : "Compose",
+               mode == Compose ? "Left: Recipient  *: Text mode" : "");
+    if (mode == Inbox) {
+        if (messages.array.empty())
+            g.drawText(12, 110, "No messages. Select New.", ui::muted, FontSize::SMALL);
+        int offset = std::max(0, selected - 3);
+        for (int i = offset; i < std::min(int(messages.array.size()), offset + 4); ++i) {
+            const auto &m = messages.array[size_t(i)];
+            ui::card(g, 76 + (i - offset) * 48, i == selected,
+                     (m.at("unread").flag() ? "* " : "") + m.at("number").str(),
+                     m.at("status").str() + " | " + m.at("text").str());
         }
-    } else if (viewMode == SmsViewMode::THREAD_VIEW) {
-        const auto& t = threads[selectedThreadIndex];
-        gfx.drawText(12, appTop + 8, t.sender + " (" + t.number + ")", Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-        gfx.drawLine(0, appTop + 22, Theme::SCREEN_WIDTH, appTop + 22, 0x1A1A1A);
-
-        // Chat bubble
-        int bubbleY = appTop + 35;
-        gfx.fillRoundedRect(12, bubbleY, Theme::SCREEN_WIDTH - 24, 70, 6, 0x1C1C1C);
-        gfx.drawRoundedRect(12, bubbleY, Theme::SCREEN_WIDTH - 24, 70, 6, 0x333333);
-
-        gfx.drawText(20, bubbleY + 12, t.lastMessage, Theme::COLOR_TEXT_PRIMARY, FontSize::SMALL);
-        gfx.drawText(20, bubbleY + 45, t.time, Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-    } else if (viewMode == SmsViewMode::COMPOSER) {
-        // Top: To recipient + T9 mode badge
-        gfx.drawText(12, appTop + 8, "To: " + recipientNumber, Theme::COLOR_TEXT_SECONDARY, FontSize::SMALL);
-
-        // Mode badge (Abc / ABC / 123) in top right
-        std::string modeBadge = std::string("[") + t9.getModeLabel() + "] (*)";
-        gfx.drawText(Theme::SCREEN_WIDTH - 65, appTop + 8, modeBadge, 0x50DC78, FontSize::SMALL);
-        gfx.drawLine(0, appTop + 22, Theme::SCREEN_WIDTH, appTop + 22, 0x1A1A1A);
-
-        // Text composition area
-        int compY = appTop + 32;
-        gfx.fillRoundedRect(10, compY, Theme::SCREEN_WIDTH - 20, 140, 6, 0x141414);
-        gfx.drawRoundedRect(10, compY, Theme::SCREEN_WIDTH - 20, 140, 6, 0xFFFFFF, 1);
-
-        // Text with blinking cursor
-        std::string displayText = t9.getDisplayText(true);
-        if (displayText == "_") {
-            gfx.drawText(18, compY + 12, "Type message using keypad...", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-        } else {
-            // Split into lines if needed
-            gfx.drawText(18, compY + 12, displayText, Theme::COLOR_TEXT_PRIMARY, FontSize::MEDIUM);
-        }
-
-        // T9 Keypad hints
-        gfx.drawTextCentered(0, appTop + 190, Theme::SCREEN_WIDTH,
-                             "Press * to toggle Abc/ABC/123", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
-        gfx.drawTextCentered(0, appTop + 205, Theme::SCREEN_WIDTH,
-                             "Press 0 for space | Right Softkey to delete", Theme::COLOR_TEXT_MUTED, FontSize::SMALL);
+    } else if (mode == Read && !messages.array.empty()) {
+        const auto &m = messages.array[size_t(selected)];
+        g.drawTextEllipsis(12, 78, 216, m.at("number").str(), ui::accent);
+        scroll = g.drawTextWrapped(12, 108, 216, 142, m.at("text").str(), 0xffffff,
+                                   FontSize::MEDIUM, scroll);
+        g.drawTextEllipsis(12, 255, 216,
+                           phone::timestamp(m.at("time").integer()) + " " + m.at("status").str(),
+                           ui::muted, FontSize::SMALL);
+    } else if (mode == Recipient) {
+        ui::card(g, 100, true, "To", recipient + "_");
+        g.drawText(12, 170, "Press * first for +", ui::muted, FontSize::SMALL);
+    } else if (mode == Compose) {
+        g.drawTextEllipsis(12, 78, 216, "To: " + recipient, ui::accent);
+        g.drawRoundedRect(10, 98, 220, 148, 5, 0xffffff);
+        scroll = g.drawTextWrapped(18, 110, 204, 128, input.getDisplayText(true), 0xffffff,
+                                   FontSize::MEDIUM, scroll);
+        g.drawText(12, 255,
+                   std::to_string(input.getDisplayText(false).size()) + "/480  " +
+                       input.getModeLabel(),
+                   ui::muted, FontSize::SMALL);
     }
+    ui::message(g, status);
 }

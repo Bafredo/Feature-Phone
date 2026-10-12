@@ -1,0 +1,47 @@
+name: OS validation
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++ libx11-dev
+      - run: make test
+      - run: make sanitize
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sanitizer-artifacts
+          path: /tmp/featurephone-sanitize.*/
+  arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y build-essential bison flex libncurses-dev libssl-dev unzip rsync bc qemu-system-arm e2fsprogs
+      - uses: actions/cache@v4
+        id: toolchain
+        with:
+          path: /tmp/featurephone-buildroot
+          key: armv6-musl-buildroot-2024.02.12-${{ hashFiles('os/buildroot/configs/armv6_toolchain_defconfig') }}
+      - if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          curl --fail --location https://buildroot.org/downloads/buildroot-2024.02.12.tar.xz -o /tmp/buildroot.tar.xz
+          echo '0b3aee04a6ca267343c821c6f1784d3254d649961970b13602fd19328455b4cd  /tmp/buildroot.tar.xz' | sha256sum -c -
+          mkdir -p /tmp/featurephone-buildroot
+          tar -xJf /tmp/buildroot.tar.xz --strip-components=1 -C /tmp/featurephone-buildroot
+          make -C /tmp/featurephone-buildroot defconfig BR2_DEFCONFIG="$GITHUB_WORKSPACE/os/buildroot/configs/armv6_toolchain_defconfig"
+          make -C /tmp/featurephone-buildroot -j2 toolchain
+      - run: |
+          FEATUREPHONE_CROSS_PREFIX=/tmp/featurephone-buildroot/output/host/bin/arm-linux- make test-qemu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: armv6-binaries
+          path: os/**/bin/*_arm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qemu-evidence
+          path: /tmp/qemu_verify.*

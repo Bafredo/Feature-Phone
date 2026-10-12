@@ -1,46 +1,61 @@
 #pragma once
+#include "../../common/json.h"
 #include "app.h"
 #include "graphics.h"
-#include <string>
+#include <deque>
+#include <functional>
 #include <memory>
-
+#include <string>
 enum class InterruptType {
     INCOMING_CALL,
-    USSD_DIALOG,
+    ACTIVE_CALL,
+    ALARM,
+    FLASH_SMS,
+    SIM_PIN,
     STK_PROMPT,
-    FLASH_SMS
+    USSD_DIALOG
 };
-
 class InterruptView {
-public:
+  public:
     virtual ~InterruptView() = default;
     virtual InterruptType getType() const = 0;
-    virtual void render(Graphics& gfx) = 0;
-    virtual bool onKeyEvent(PhoneKey key, bool isPressed) = 0;
-    virtual const char* getLeftSoftkeyLabel() const = 0;
-    virtual const char* getRightSoftkeyLabel() const = 0;
+    virtual void render(Graphics &) = 0;
+    virtual bool onKeyEvent(PhoneKey, bool) = 0;
+    virtual const char *getLeftSoftkeyLabel() const = 0;
+    virtual const char *getRightSoftkeyLabel() const = 0;
 };
-
 class InterruptManager {
-public:
-    static InterruptManager& getInstance();
-
-    void pushInterrupt(std::shared_ptr<InterruptView> interrupt);
+  public:
+    static InterruptManager &getInstance();
+    void pushInterrupt(std::shared_ptr<InterruptView>);
     void dismissCurrentInterrupt();
-    bool hasActiveInterrupt() const { return activeInterrupt != nullptr; }
+    void dismissType(InterruptType);
+    void tick();
+    bool hasActiveInterrupt() const {
+        return active != nullptr;
+    }
+    void render(Graphics &);
+    bool dispatchKeyEvent(PhoneKey, bool);
+    const char *getLeftSoftkeyLabel() const;
+    const char *getRightSoftkeyLabel() const;
+    void showIncomingCall(const std::string &, const std::string &name = "");
+    void showActiveCall(const std::string &, int64_t connectedAt);
+    void showUssdDialog(const std::string &, bool);
+    void showStkPrompt(const std::string &, const std::string &, bool);
+    void showStkPrompt(const phone::Json &);
+    void showNotice(const std::string &, const std::string &);
+    void showSimPin();
+    void simPinResult(const phone::Json &);
+    void showAlarm(const std::string &key, const std::string &title,
+                   std::function<bool(bool)> action);
 
-    void render(Graphics& gfx);
-    bool dispatchKeyEvent(PhoneKey key, bool isPressed);
-
-    const char* getLeftSoftkeyLabel() const;
-    const char* getRightSoftkeyLabel() const;
-
-    // Helper interrupt triggers
-    void showIncomingCall(const std::string& number, const std::string& name = "");
-    void showUssdDialog(const std::string& message, bool sessionActive);
-    void showStkPrompt(const std::string& title, const std::string& promptText, bool isPin);
-
-private:
-    InterruptManager() = default;
-    std::shared_ptr<InterruptView> activeInterrupt;
+  private:
+    struct Queued {
+        std::shared_ptr<InterruptView> view;
+        int64_t expires;
+    };
+    std::shared_ptr<InterruptView> active;
+    int64_t expires = 0;
+    std::deque<Queued> pending;
+    std::string alarmKey, lastStkSession;
 };

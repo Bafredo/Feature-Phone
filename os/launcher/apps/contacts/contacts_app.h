@@ -1,34 +1,32 @@
 #pragma once
 #include "app.h"
+#include "data_store.h"
 #include "t9_engine.h"
-#include <vector>
-#include <string>
-
-struct Contact {
-    std::string name;
-    std::string number;
-};
-
 class ContactsApp : public App {
-public:
+  public:
     ContactsApp();
-
-    const char* getId() const override { return "contacts"; }
-    const char* getTitle() const override { return "Contacts"; }
-
+    const char *getId() const override {
+        return "contacts";
+    }
+    const char *getTitle() const override {
+        return "Contacts";
+    }
     void onLaunch() override;
     void onClose() override;
-    void render(Graphics& gfx) override;
-    bool onKeyEvent(PhoneKey key, bool isPressed) override;
+    void render(Graphics &) override;
+    bool onKeyEvent(PhoneKey, bool) override;
+    const char *getLeftSoftkeyLabel() const override;
+    const char *getRightSoftkeyLabel() const override;
 
-    const char* getLeftSoftkeyLabel() const override { return "Call"; }
-    const char* getRightSoftkeyLabel() const override;
-
-private:
-    void updateFilteredContacts();
-
-    std::vector<Contact> contacts;
-    std::vector<Contact> filteredContacts;
-    int selectedIndex{0};
-    T9Engine searchT9;
+  private:
+    void reload();
+    void filter();
+    void beginEdit(bool fresh);
+    bool save();
+    phone::Json contacts = phone::Json::list();
+    std::vector<size_t> filtered;
+    int selected = 0;
+    T9Engine search, nameInput;
+    std::string numberInput, editId, status;
+    enum Mode { List, Name, Number, DeleteConfirm } mode = List;
 };

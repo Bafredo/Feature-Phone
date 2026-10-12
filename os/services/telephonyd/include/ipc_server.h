@@ -1,38 +1,34 @@
 #pragma once
-#include <string>
-#include <vector>
-#include <functional>
-#include <thread>
-#include <mutex>
 #include <atomic>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
 
-using ActionHandler = std::function<void(const std::string& actionJson, int clientFd)>;
-
+using ActionHandler = std::function<void(const std::string &, int)>;
 class IpcServer {
-public:
-    explicit IpcServer(const std::string& socketPath = "/tmp/telephonyd.sock");
+  public:
+    explicit IpcServer(const std::string &socketPath);
     ~IpcServer();
-
     bool start();
     void stop();
+    void broadcastEvent(const std::string &eventJson);
+    bool sendTo(int fd, const std::string &json);
+    void setActionHandler(ActionHandler handler) {
+        actionHandler = std::move(handler);
+    }
 
-    // Broadcast event string to all connected UI clients
-    void broadcastEvent(const std::string& eventJson);
-
-    // Register callback for client action messages
-    void setActionHandler(ActionHandler handler) { actionHandler = handler; }
-
-private:
+  private:
     void acceptLoop();
-    void handleClient(int clientFd);
-    void removeClient(int clientFd);
-
     std::string socketPath;
-    int serverFd{-1};
+    int serverFd = -1;
     std::atomic<bool> running{false};
     std::thread listenThread;
-
-    std::vector<int> clientFds;
     std::mutex clientsMutex;
+    std::map<int, std::string> clients;
+    std::map<int, int64_t> activity;
+    std::map<int, int> tokens;
+    int nextToken = 1;
     ActionHandler actionHandler;
 };

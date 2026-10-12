@@ -5,6 +5,8 @@ obj/
 *.d
 *.a
 *.so
+__pycache__/
+*.pyc
 
 # Simulator artifacts
 *.ppm
@@ -19,3 +21,10 @@ os/toolchain/
 os/qemu/build/
 os/qemu/rootfs.ext4
 *.ext4
+
+# Init script directories are source, not compiler dependency files.
+!**/init.d/
+!**/init.d/**
+os/qemu/.pack.lock
+os/qemu/image-manifest.json
+os/qemu/pack-*/
